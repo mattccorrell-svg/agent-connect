@@ -527,12 +527,13 @@ def test10_lockstep_and_wrappers():
         assert core.PLUS_ACTION_RETURNS[name].startswith("{"), name
         assert core.PLUS_ACTION_PRESERVES[name].strip(), name
     # 36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion
-    assert len(core.PLUS_ACTIONS) == 37, len(core.PLUS_ACTIONS)
+    # 37 -> 41: revision-21 SPEC 34 adds the four First Aid actions
+    assert len(core.PLUS_ACTIONS) == 41, len(core.PLUS_ACTIONS)
     assert core.PLUS_ACTIONS[-1] == "plusInfo"
     assert core.UNDO_CREATE_FILTERED == "Agent Connect: Create Filtered Deck"
     assert core.UNDO_REBUILD_FILTERED == "Agent Connect: Rebuild Filtered Deck"
-    assert "37 Plus actions" in core.PLUS_ERROR_PREFIX_NOTE
-    assert core.PLUS_VERSION == "1.5.0" and core.PLUS_SPEC_REVISION == 20
+    assert "41 Agent Connect actions" in core.PLUS_ERROR_PREFIX_NOTE
+    assert core.PLUS_VERSION == "1.6.0" and core.PLUS_SPEC_REVISION == 21
     # order vocabulary is the probe-pinned label list, index == enum
     assert core.FILTERED_DECK_ORDERS == {
         "oldestReviewedFirst": 0, "random": 1, "intervalsAscending": 2,
@@ -588,17 +589,17 @@ def test10_lockstep_and_wrappers():
         readme = fh.read()
     for name in ("createFilteredDeck", "rebuildFilteredDeck"):
         assert "`%s`" % name in readme, name
-    assert "**37 new actions**" in readme
+    assert "**41 new actions**" in readme
     with open(os.path.join(REPO, "SPEC.md"), encoding="utf-8") as fh:
         spec_text = fh.read()
-    assert "Version: 1.5.0 (spec revision 20" in spec_text[:4000]
+    assert "Version: 1.6.0 (spec revision 21" in spec_text[:4000]
     assert "## 32. Filtered-deck build" in spec_text
     with open(os.path.join(REPO, "skills", "anki-bulk-cards", "SKILL.md"),
               encoding="utf-8") as fh:
         skill_text = fh.read()
-    assert "37 Plus actions" in skill_text, \
+    assert "41 Agent Connect actions" in skill_text, \
         "SKILL.md action count drifted from the code"
-    assert "36 Plus actions" not in skill_text
+    assert "37 Agent Connect actions" not in skill_text
 
 
 run("1 create: dry/real parity, exclusions, undo round trip",

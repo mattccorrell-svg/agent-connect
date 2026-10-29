@@ -529,8 +529,8 @@ def test5_wrapper_static_checks():
     #           getEmptyCards, deleteEmptyCards
     #         + revision-19 SPEC 32: createFilteredDeck, rebuildFilteredDeck
     #         + revision-20 SPEC 33: ankihubStageOptionalTagSuggestion)
-    assert len(core.PLUS_ACTIONS) == 37, core.PLUS_ACTIONS
-    assert len(set(core.PLUS_ACTIONS)) == 37, "duplicate action names"
+    assert len(core.PLUS_ACTIONS) == 41, core.PLUS_ACTIONS
+    assert len(set(core.PLUS_ACTIONS)) == 41, "duplicate action names"
     assert set(api_methods) == set(core.PLUS_ACTIONS), (
         "PLUS_ACTIONS vs @util.api methods mismatch: only-in-actions=%s "
         "only-in-mixin=%s" % (sorted(set(core.PLUS_ACTIONS) - set(api_methods)),

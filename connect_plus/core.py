@@ -42,7 +42,7 @@ from anki.errors import (FilteredDeckError, Interrupted, InvalidInput,
                          NetworkError, NotFoundError, SearchError, SyncError,
                          SyncErrorKind)
 
-PLUS_VERSION = "1.5.0"
+PLUS_VERSION = "1.6.0"
 # The SPEC revision this code implements, kept in lockstep with SPEC.md's
 # "Version: <PLUS_VERSION> (spec revision <PLUS_SPEC_REVISION>" header (test-
 # locked). Revision 15 is the first revision that changed what two actions DO
@@ -65,7 +65,11 @@ PLUS_VERSION = "1.5.0"
 # touched by this action, per AnkiHub's ToS automated-use clause and the
 # project's written-permission constraint) and again changes NO existing
 # action's defaults: same rule, minor moves (1.4.0 -> 1.5.0).
-PLUS_SPEC_REVISION = 20
+# Revision 21 adds FOUR actions (SPEC 34, First Aid pages from the user's
+# own PDF: firstAidStatus/firstAidPick/firstAidFind/firstAidPage, ported from
+# UBridge) and changes NO existing action's defaults: same rule, minor moves
+# (1.5.0 -> 1.6.0).
+PLUS_SPEC_REVISION = 21
 PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "addImageOcclusionNote", "getImageOcclusionNote",
                 "updateImageOcclusionNote", "queryRevlog", "createBackup",
@@ -125,6 +129,14 @@ PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "getEmptyCards",
                 # delete empty cards the way anki's own dialog does: never a note's last card, one undoable batch
                 "deleteEmptyCards",
+                # First Aid pages from the user's OWN PDF (SPEC 34): is it chosen + indexed? (starts indexing; never the network)
+                "firstAidStatus",
+                # Anki's own file dialog: the HUMAN chooses the PDF (the path never travels in a request)
+                "firstAidPick",
+                # AnKing #FirstAid tags -> pages of that PDF, UBridge's in-order matcher (read-only)
+                "firstAidFind",
+                # one page of that PDF as a PNG, the tag's headings highlighted (read-only, drawn in memory)
+                "firstAidPage",
                 "plusInfo"]
 # One-line summaries served by plusInfo's actionDocs (SPEC 4.9): the
 # discoverability surface for LLM callers. Keep every PLUS_ACTIONS name
@@ -166,6 +178,10 @@ PLUS_ACTION_SUMMARIES = {
     "rebuildFilteredDeck": "Empty-then-regather ONE existing filtered deck by its SAVED search terms (col.sched.rebuild_filtered_deck — the deck's own Rebuild button): cards go home, then the saved searches gather from scratch, one undoable op. Reports both halves honestly: returnedFirst (pre-op residency, observed before the op) and cardsGathered (post-op residency). Rebuilding to zero is legal and leaves the deck empty (anki's behavior); rebuilding an EMPTY deck whose saved terms would also gather nothing is a reported no-op (nothing written, no undo entry). Exactly one of deckName/deckId; a regular deck is [validation_error]. dryRun predicts wouldReturn + wouldGather with the same exact/bounds semantics as createFilteredDeck — except the deck's OWN cards count as re-gatherable — and termsIgnored counts saved terms beyond the two anki actually gathers.",
     "getEmptyCards": "Anki's Tools > Empty Cards report as data (read-only): per note, the empty cards' ids and ordinals, exactly which of them deleteEmptyCards would delete, and the one card it would PROTECT when every card of the note is empty (deletion never removes a note's last card — anki's own dialog rule). Optional deckName scopes to notes with at least one empty card homed in that subtree. checkDeckIntegrity's clozeCardMismatch DETECTS the drift; this is the actionable report.",
     "deleteEmptyCards": "Delete empty cards as one undoable batch, honoring the same protection as anki's own Empty Cards dialog with 'keep notes' on: an all-empty note keeps its first card (reported in 'protected') and the note itself is NEVER deleted — notesPreserved post-checks that. noteIds=null acts on everything the live report finds; requested ids without empty cards land in skipped with a reason. dryRun previews the exact card ids.",
+    "firstAidStatus": "Is the user's OWN First Aid PDF chosen and indexed? {file (its name only, never its folder), pageCount, ready, progress 0..1, problem}. problem is null, 'missing' (the chosen file is not there any more), 'scan' (no text to search, or not readable as a PDF at all), 'password' (password-protected) or 'unavailable' (this Anki's Qt has no PDF reader, PyQt6.QtPdf). When a PDF is chosen and not indexed yet, this starts indexing it on a background thread (once per file: the page-text index is kept in the add-on's user_files) — poll until ready. The PDF is only read, on this computer: never copied, changed, uploaded or sent; nothing here touches the network or the collection.",
+    "firstAidPick": "Open Anki's own file dialog so the HUMAN chooses their First Aid PDF; saves its path in config key 'first_aid_pdf', starts indexing it, and answers with firstAidStatus's shape — or {cancelled: true}. The path never travels in a request: only this dialog sets it. Blocks until the dialog closes (other requests are still answered meanwhile); a second firstAidPick while the dialog is open is [validation_error]; before Anki's main window is up it is [collection_unavailable] (retryable). When this Anki can't read PDFs it opens nothing and returns the status (problem 'unavailable').",
+    "firstAidFind": "Map AnKing First Aid tags ('#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma', with or without a trailing '::Extra'; at most 100 per call) to pages of the user's own First Aid PDF, by text search (UBridge's matcher: a numbered topic is placed IN ORDER with its section's other topics, read once from the collection's own #FirstAid tags, so a name on an earlier flowchart page doesn't win). pages[tag] is {page (0-based), label (the number printed on that page)} or null (not a First Aid topic tag, or no page has it). While the index isn't ready, pages is {} — poll firstAidStatus; like it, this starts indexing a chosen PDF that isn't indexed yet. near is how many pages a viewer may turn to either side of a topic's own. Never touches the network; reads the collection's tag list only.",
+    "firstAidPage": "Draw ONE page of the user's First Aid PDF as a PNG, 1400 px wide (UBridge's renderer), with the tag's headings lightly highlighted when 'tag' (a First Aid tag, as for firstAidFind) is given. A page outside the PDF is [invalid_param]; no PDF chosen, or the file gone, is [not_found]; a PDF this Anki can't draw is [unsupported_format]. Read-only: drawn in memory and returned, never written to disk, and it starts no indexing.",
     "plusInfo": "Name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), and a 'recipes' list of named call patterns; works before a profile is open.",
 }
 
@@ -455,6 +471,32 @@ PLUS_ACTION_RETURNS = {
         "An all-protected or empty target set is a data no-op: cardsDeleted 0, undoEntry "
         "null, nothing written. dryRun=true returns {wouldDelete: [cardId], notesAffected, "
         "protected, skipped, undoEntry: null}.",
+    "firstAidStatus":
+        "{file: str|null (the chosen PDF's file NAME only, never its folder path; null when "
+        "none is chosen), pageCount: int (0 until the PDF has been opened), ready: bool (indexed "
+        "and searchable), progress: number 0..1 (share of its pages indexed; 1 once ready), "
+        "problem: null|'missing'|'scan'|'password'|'unavailable'} — 'missing': the chosen file "
+        "is not there any more; 'scan': no text to search (or not readable as a PDF at all); "
+        "'password': password-protected; 'unavailable': PyQt6.QtPdf can't load in this Anki "
+        "(reported even with no PDF chosen). A problem means ready stays false; choosing "
+        "another file (firstAidPick) is the way out of the first three.",
+    "firstAidPick":
+        "{file, pageCount, ready, progress, problem} (firstAidStatus's shape) for the PDF just "
+        "chosen (indexing has started: ready is usually false at first — poll firstAidStatus), "
+        "or {cancelled: true} when the human closed the dialog without choosing (config "
+        "unchanged). With problem 'unavailable' no dialog was opened.",
+    "firstAidFind":
+        "{ready: bool, progress: number 0..1, near: int (12: pages a viewer may turn to either "
+        "side of a topic's own), pageCount: int, pages: {tag: {page: int (0-based page index), "
+        "label: str (the page number PRINTED on that page, e.g. '133')} | null}} — keyed by "
+        "each tag exactly as sent; null = not a First Aid topic tag, or no page of the PDF has "
+        "it. pages is {} while ready is false (not indexed yet, no PDF chosen, or a problem — "
+        "firstAidStatus says which).",
+    "firstAidPage":
+        "{type: 'image/png', data: str (base64 PNG, 1400 px wide), page: int (as asked), "
+        "label: str (the page number printed on it), pageCount: int} — with 'tag', that "
+        "topic's headings (then its parent's) are lightly highlighted where they appear on "
+        "this page; nothing is highlighted on a page that doesn't have them.",
     "plusInfo":
         "{name: str, version: str, specRevision: int (the SPEC revision this build "
         "implements; version's minor moves whenever DEFAULT BEHAVIOR does, so a cached "
@@ -490,6 +532,13 @@ _ANKIHUB_SUGGEST_PRESERVES = (
     "newly-added media referenced by the note is content-hash RENAMED across the whole "
     "collection (raw SQL, not undoable) and the referencing note FIELDS are rewritten to "
     "match, before the background S3 upload.")
+_FIRST_AID_READ_PRESERVES = (
+    "The entire collection (firstAidFind only READS its tag list, once per PDF, for "
+    "AnKing's topic order), the config, and the PDF itself — only read, on this computer, "
+    "never copied, changed, uploaded or sent; nothing touches the network. The one write: "
+    "when the chosen PDF is not indexed yet, the call starts indexing it on a background "
+    "thread, which saves the page-text index first_aid_index.json in the add-on's "
+    "user_files folder (never the repo, never the collection).")
 PLUS_ACTION_PRESERVES = {
     "bulkAddNotes":
         "Every PRE-EXISTING note and card: scheduling, suspension, flags, tags, note ids, "
@@ -627,6 +676,17 @@ PLUS_ACTION_PRESERVES = {
         "calls, and submission happens only when the human right-clicks the selection and "
         "presses Submit in AnkiHub's own UI. GUI side effect, disclosed: the Browser opens "
         "(or refocuses) on a 'nid:...' search — its previous search is replaced.",
+    "firstAidStatus": _FIRST_AID_READ_PRESERVES,
+    "firstAidFind": _FIRST_AID_READ_PRESERVES,
+    "firstAidPick":
+        "The entire collection (nothing in it is read or changed) and the PDF itself — only "
+        "read, on this computer, never copied, changed, uploaded or sent. Writes exactly two "
+        "things: config key 'first_aid_pdf' (the chosen path; the user's other SAVED keys are "
+        "written back as they were and nothing else is added, so plusInfo's effectiveConfig "
+        "sources do not change) and, once indexing finishes, the page-text index "
+        "first_aid_index.json in the add-on's user_files folder. Cancelling writes nothing. "
+        "GUI side effect, disclosed: a modal file dialog over Anki until the human chooses "
+        "or cancels.",
 }
 
 DOCS_UPSTREAM = "https://foosoft.net/projects/anki-connect/"
@@ -678,7 +738,9 @@ PLUS_ERROR_CODES = {
 PLUS_ERROR_CODE_DOCS = {
     'not_found': {'reachable': True, 'meaning':
         'A named thing does not exist: note, card, media file, IO notetype, output directory, '
-        'or an AnkiHub note that is not on AnkiHub / was deleted there.'},
+        'or an AnkiHub note that is not on AnkiHub / was deleted there; or the First Aid PDF '
+        '(firstAidPage: none chosen yet, or the chosen file is not there any more — call '
+        'firstAidPick).'},
     'invalid_param': {'reachable': True, 'meaning':
         'The request shape is wrong: the house "invalid parameter: <name>: <why>" family, plus '
         'argument-binding failures (missing required argument, unexpected keyword argument).'},
@@ -704,15 +766,17 @@ PLUS_ERROR_CODE_DOCS = {
         "'warnings'."},
     'unsupported_format': {'reachable': True, 'meaning':
         'An image could not be loaded or re-encoded (corrupt file, or a format this Qt build '
-        'cannot write).'},
+        'cannot write); or firstAidPage cannot draw the First Aid PDF: this Anki has no PDF '
+        'reader (PyQt6.QtPdf), or the PDF is password-protected or not readable as a PDF.'},
     'io_error': {'reachable': False, 'meaning':
         'RESERVED — never raised. Disk read/write failures surface per item in stored[].error.'},
     'batch_reverted': {'reachable': True, 'meaning':
         'An atomic batch hit a hard error and was rolled back completely; a JSON report follows '
         'the message prefix. Nothing was written.'},
     'collection_unavailable': {'reachable': True, 'meaning':
-        'No collection is open (Anki is on the profile screen). RETRYABLE: the identical call '
-        'succeeds once a profile is open.'},
+        'No collection is open (Anki is on the profile screen); or, for firstAidPick, Anki\'s '
+        'main window is not up yet, so there is nowhere to show the file dialog. RETRYABLE: '
+        'the identical call succeeds once a profile is open.'},
     'sync_in_progress': {'reachable': True, 'meaning':
         'A syncNow job is mid-flight and the backend holds the collection lock, so this action '
         'was refused rather than blocking Anki. RETRYABLE: poll syncStatus until job.state '
@@ -742,7 +806,8 @@ PLUS_ERROR_CODE_DOCS = {
         'image, a crop that would drop every occlusion, a deck action aimed at the wrong deck '
         'kind (emptyFilteredDeck/rebuildFilteredDeck on a regular deck; createFilteredDeck '
         'under a filtered parent, or matching zero gatherable cards — nothing is created), '
-        'AnkiHub HTTP 400, note already on AnkiHub.'},
+        'AnkiHub HTTP 400, note already on AnkiHub, and firstAidPick while its file dialog is '
+        'already open (answer that dialog first).'},
     'incompatible_ankihub_addon': {'reachable': True, 'meaning':
         'The AnkiHub add-on is missing, disabled, was not loaded this session, or has drifted '
         'from the version this bridge was tested against. The bridge is unusable either way.'},
@@ -761,7 +826,7 @@ PLUS_ERROR_CODE_DOCS = {
 # The one boundary rule a client cannot infer from a single response (SPEC 25,
 # revision 13): the '[code] ' prefix is NOT universal across this server.
 PLUS_ERROR_PREFIX_NOTE = (
-    "Prefixing boundary: errors from the 37 Agent Connect actions AND the dispatcher's unknown-action "
+    "Prefixing boundary: errors from the 41 Agent Connect actions AND the dispatcher's unknown-action "
     "error carry a '[code] ' prefix and populate the response's errorCode/retryable fields. "
     "EVERY OTHER error is passed through verbatim and UNPREFIXED, with errorCode: null and "
     "retryable: null — that is the ~90 UPSTREAM AnkiConnect actions, the dispatcher's api-key "
@@ -1034,6 +1099,24 @@ PLUS_RECIPES = [
                         "last card — an all-empty note keeps its first card, reported in "
                         "'protected' and post-checked in 'notesPreserved'."),
         'example': {'action': 'deleteEmptyCards', 'params': {'dryRun': True}},
+    },
+    {
+        'name': 'first aid pages',
+        'description': ("Pages of the user's OWN First Aid PDF for AnKing cards (SPEC 34): "
+                        "firstAidStatus first — problem null and file null means none is "
+                        "chosen yet, so call firstAidPick, which opens Anki's own file dialog "
+                        "for the HUMAN to choose it (a path is never sent in a request). Poll "
+                        "firstAidStatus until ready (the first time, each page's words are "
+                        "indexed once, in the background; progress goes 0..1). Then "
+                        "firstAidFind with the cards' #FirstAid tags (up to 100) gives each "
+                        "tag's {page, label} or null, and firstAidPage {page, tag} draws that "
+                        "page as a PNG with the topic's heading highlighted; turn up to 'near' "
+                        "pages either side with firstAidPage {page} alone. A problem "
+                        "('missing', 'scan', 'password') means choose another file; "
+                        "'unavailable' means this Anki can't read PDFs. The PDF never leaves "
+                        "the computer."),
+        'example': {'action': 'firstAidFind',
+                    'params': {'tags': ['#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma']}},
     },
 ]
 
@@ -4899,3 +4982,55 @@ def ankihub_missing_params(param_names, function_name):
     param_names, sorted. Non-empty means the installed add-on's signature
     drifted from the tested version -> INCOMPATIBLE_ANKIHUB_ADDON."""
     return sorted(set(ANKIHUB_REQUIRED_SIGNATURES[function_name]) - set(param_names))
+
+
+#
+# SPEC 34 — First Aid pages from the user's own PDF (revision 21). The page
+# finding and drawing live in firstaid.py (ported from UBridge); these are
+# the request rules, so they raise the house PlusError like every action.
+#
+
+FIRST_AID_CONFIG_KEY = 'first_aid_pdf'  # UBridge's key name, kept on purpose (SPEC 34.1)
+FIRST_AID_INDEX_FILE = 'first_aid_index.json'  # in the add-on's user_files, never the repo
+FIRST_AID_MAX_TAGS = 100  # firstAidFind: tags per call
+FIRST_AID_NO_WINDOW_MESSAGE = ("Anki's main window is not open yet, so there is nowhere to show "
+                               "the file dialog - try again once Anki has started")
+FIRST_AID_DIALOG_TITLE = 'Agent Connect: choose your First Aid PDF'
+
+
+def validate_first_aid_tags(tags):
+    """firstAidFind's tags: a list of at most FIRST_AID_MAX_TAGS strings.
+    Strings that are not First Aid topic tags are not an error — they map
+    to null in the reply."""
+    if not isinstance(tags, list):
+        raise PlusError('invalid_param', 'invalid parameter: tags: list required')
+    if len(tags) > FIRST_AID_MAX_TAGS:
+        raise PlusError('invalid_param',
+                        'invalid parameter: tags: at most {} tags per call (got {}) - '
+                        'split the list'.format(FIRST_AID_MAX_TAGS, len(tags)))
+    if not all(isinstance(tag, str) for tag in tags):
+        raise PlusError('invalid_param', 'invalid parameter: tags: strings required')
+    return tags
+
+
+def validate_first_aid_page(page):
+    """firstAidPage's page: an int (its range is checked against the PDF)."""
+    if isinstance(page, bool) or not isinstance(page, int):
+        raise PlusError('invalid_param', 'invalid parameter: page: integer required')
+    return page
+
+
+def validate_first_aid_tag(tag):
+    """firstAidPage's optional tag: a string or null."""
+    if tag is not None and not isinstance(tag, str):
+        raise PlusError('invalid_param', 'invalid parameter: tag: string or null required')
+    return tag
+
+
+def first_aid_page_range_error(page_count):
+    """The [invalid_param] for a page the PDF does not have."""
+    if page_count <= 0:
+        return PlusError('invalid_param', 'invalid parameter: page: the First Aid PDF has no pages')
+    return PlusError('invalid_param',
+                     'invalid parameter: page: integer 0-{} required (the First Aid PDF has '
+                     '{} pages)'.format(page_count - 1, page_count))

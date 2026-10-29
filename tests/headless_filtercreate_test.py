@@ -724,25 +724,26 @@ def test6_lifecycle():
 #     the served preserves lines are the empirically verified ones
 # ===========================================================================
 def test7_lockstep():
-    assert core.PLUS_VERSION == "1.5.0", core.PLUS_VERSION
-    assert core.PLUS_SPEC_REVISION == 20, core.PLUS_SPEC_REVISION
+    assert core.PLUS_VERSION == "1.6.0", core.PLUS_VERSION
+    assert core.PLUS_SPEC_REVISION == 21, core.PLUS_SPEC_REVISION
     # 36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion
-    assert len(core.PLUS_ACTIONS) == 37, len(core.PLUS_ACTIONS)
-    assert len(set(core.PLUS_ACTIONS)) == 37, "duplicate action names"
+    # 37 -> 41: revision-21 SPEC 34 adds the four First Aid actions
+    assert len(core.PLUS_ACTIONS) == 41, len(core.PLUS_ACTIONS)
+    assert len(set(core.PLUS_ACTIONS)) == 41, "duplicate action names"
     for action in ("createFilteredDeck", "rebuildFilteredDeck"):
         assert action in core.PLUS_ACTIONS, action
 
     # the SPEC.md header names the same version + revision
     with open(os.path.join(REPO, "SPEC.md"), encoding="utf-8") as handle:
         head = handle.read(8192)
-    assert "Version: 1.5.0 (spec revision 20" in head, \
+    assert "Version: 1.6.0 (spec revision 21" in head, \
         "SPEC.md header disagrees with core constants"
 
     info = stubbed_info()
-    assert info["version"] == "1.5.0" and info["specRevision"] == 20
-    assert len(info["actions"]) == 37
+    assert info["version"] == "1.6.0" and info["specRevision"] == 21
+    assert len(info["actions"]) == 41
     assert set(info["actions"]) == set(core.PLUS_ACTIONS)
-    assert len(info["actionDocs"]) == 37
+    assert len(info["actionDocs"]) == 41
 
     # both actions' docs served complete; preserves is the same line the
     # empirical tests above verified (suspension/burial never gathered,

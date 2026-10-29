@@ -6,5 +6,6 @@
     "webCorsOriginList": ["http://localhost"],
     "ignoreOriginList": [],
     "preserveSuspendedOnReschedule": true,
-    "suspendNewCards": false
+    "suspendNewCards": false,
+    "first_aid_pdf": ""
 }

@@ -88,6 +88,9 @@ DEFAULT_CONFIG = {
     # imported from core so this upstream module keeps its import graph.
     'preserveSuspendedOnReschedule': True,
     'suspendNewCards': False,
+    # SPEC 34 (revision 21): the user's own First Aid PDF, set by firstAidPick's
+    # file dialog ('' = none chosen). UBridge's key name, kept on purpose.
+    'first_aid_pdf': '',
 }
 
 def setting(key):

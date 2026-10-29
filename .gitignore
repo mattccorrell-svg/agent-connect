@@ -3,3 +3,5 @@ __pycache__/
 .DS_Store
 tests/scratch*
 dist/*.ankiaddon
+# the add-on's own data in a symlinked install (First Aid page index, SPEC 34)
+connect_plus/user_files/

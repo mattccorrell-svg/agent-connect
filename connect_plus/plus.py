@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
+import base64
 import functools
 import importlib
 import inspect
@@ -29,7 +30,7 @@ import anki.errors
 import anki.notes
 import aqt.gui_hooks
 
-from . import core, util
+from . import core, firstaid, util
 
 
 def _signature_string(method):
@@ -1382,6 +1383,146 @@ class PlusMixin:
                 'browserOpened': True,
                 'nextStep': core.ANKIHUB_STAGE_NEXT_STEP,
                 'undoEntry': tagReport['undoEntry']}
+
+
+    #
+    # SPEC 34 — First Aid pages from the user's own PDF (revision 21, ported
+    # from UBridge). firstaid.py finds and draws the pages; these wrappers
+    # hold the parts that need Anki: the config key, the add-on's user_files
+    # folder, the collection's tag list, and the file dialog. The PDF's path
+    # comes ONLY from config, which only firstAidPick's dialog (or the user,
+    # in Anki's config editor) sets — no request parameter is ever a path.
+    # All four keep the default sync guard: nothing here is needed to watch
+    # or drive a sync.
+    #
+
+    def _plusFirstAidIndexPath(self):
+        """The page-text index, in the add-on's own user_files (Anki keeps
+        that folder across add-on updates; .gitignore keeps it out of the
+        repo). Never sent anywhere."""
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            'user_files', core.FIRST_AID_INDEX_FILE)
+
+
+    def _plusFirstAidPath(self):
+        """The chosen PDF's path from config; '' for none (or a hand-edited
+        non-string value)."""
+        try:
+            path = util.setting(core.FIRST_AID_CONFIG_KEY)
+        except Exception:
+            return ''
+        return path if isinstance(path, str) else ''
+
+
+    def _plusFirstAidSavePath(self, path):
+        """Save the chosen path as config key 'first_aid_pdf'. Writes back
+        the user's SAVED keys plus this one — not getConfig's merged view,
+        which would store every shipped default as if the user had chosen
+        it and flip plusInfo's effectiveConfig sources (SPEC 31.3)."""
+        manager = util.aqt.mw.addonManager
+        stored = manager.addonMeta(manager.addonFromModule(__name__)).get('config')
+        stored = dict(stored) if isinstance(stored, dict) else {}
+        stored[core.FIRST_AID_CONFIG_KEY] = path
+        manager.writeConfig(__name__, stored)
+
+
+    def _plusFirstAidStatus(self):
+        path = self._plusFirstAidPath()
+        return firstaid.status_of(path, firstaid.current(path, self._plusFirstAidIndexPath()))
+
+
+    @plus_api()
+    def firstAidStatus(self):
+        return self._plusFirstAidStatus()
+
+
+    # Main thread (every handler is, SPEC 3.1) and modal: the dialog's own
+    # event loop keeps the server's QTimer ticking, so OTHER requests are
+    # answered while it is open (SPEC 34.3). This handler holds no
+    # collection state across the dialog; the flag below refuses a second
+    # pick instead of stacking dialogs.
+    @plus_api()
+    def firstAidPick(self):
+        if not firstaid.available():
+            return self._plusFirstAidStatus()  # nothing to choose a PDF for
+        if getattr(self, '_plusFirstAidPicking', False):
+            raise core.PlusError('validation_error',
+                                 'a First Aid PDF dialog is already open in Anki - '
+                                 'choose a file there or cancel it first')
+        mw = util.aqt.mw
+        if mw is None:
+            # Anki is still starting (or this is not Anki): no window to show
+            # a dialog over, and Qt would abort the process trying
+            raise core.PlusError('collection_unavailable', core.FIRST_AID_NO_WINDOW_MESSAGE)
+        from aqt.qt import QFileDialog
+
+        old = self._plusFirstAidPath()
+        if old and os.path.isfile(old):
+            start = old
+        elif old and os.path.isdir(os.path.dirname(old)):
+            start = os.path.dirname(old)
+        else:
+            start = os.path.expanduser('~')
+        self._plusFirstAidPicking = True
+        try:
+            # over the browser that asked, as UBridge's gear does
+            mw.raise_()
+            mw.activateWindow()
+            path, _ = QFileDialog.getOpenFileName(
+                mw, core.FIRST_AID_DIALOG_TITLE, start, 'PDF (*.pdf)')
+        finally:
+            self._plusFirstAidPicking = False
+        if not path:
+            return {'cancelled': True}
+        self._plusFirstAidSavePath(path)
+        return self._plusFirstAidStatus()  # starts indexing the new PDF
+
+
+    @plus_api()
+    def firstAidFind(self, tags):
+        tags = core.validate_first_aid_tags(tags)
+        path = self._plusFirstAidPath()
+        fa = firstaid.current(path, self._plusFirstAidIndexPath())
+        status = firstaid.status_of(path, fa)
+        pages = {}
+        if status['ready']:
+            # the collection's own tags, read once per PDF for AnKing's order
+            pages = fa.pages_for(tags, lambda: self.collection().tags.all())
+        return {'ready': status['ready'], 'progress': status['progress'],
+                'near': firstaid.NEAR, 'pageCount': status['pageCount'],
+                'pages': pages}
+
+
+    @plus_api()
+    def firstAidPage(self, page, tag=None):
+        page = core.validate_first_aid_page(page)
+        tag = core.validate_first_aid_tag(tag)
+        if not firstaid.available():
+            raise core.PlusError('unsupported_format',
+                                 "this Anki can't read PDFs (PyQt6.QtPdf is not available)")
+        path = self._plusFirstAidPath()
+        if not path:
+            raise core.PlusError('not_found',
+                                 'no First Aid PDF is chosen yet - call firstAidPick')
+        # index=False: drawing a page starts no indexing (read-only)
+        fa = firstaid.current(path, self._plusFirstAidIndexPath(), index=False)
+        if fa is None:
+            raise core.PlusError('not_found',
+                                 'the First Aid PDF is not there any more: {} - call '
+                                 'firstAidPick'.format(os.path.basename(path)))
+        chain = firstaid.topic_of(tag) if tag else None
+        try:
+            png, label, pageCount = fa.render(page, firstaid.headings_of(chain) if chain else [])
+        except firstaid.PageOutOfRange as e:
+            raise core.first_aid_page_range_error(e.page_count) from None
+        except firstaid.PdfProblem as e:
+            if e.problem == firstaid.MISSING:
+                raise core.PlusError('not_found',
+                                     'the First Aid PDF is not there any more: {} - call '
+                                     'firstAidPick'.format(os.path.basename(path))) from None
+            raise core.PlusError('unsupported_format', str(e)) from None
+        return {'type': 'image/png', 'data': base64.b64encode(png).decode('ascii'),
+                'page': page, 'label': label, 'pageCount': pageCount}
 
 
     # guard_sync=False: pure reflection over module constants and the wrapper
