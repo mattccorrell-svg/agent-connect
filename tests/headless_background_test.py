@@ -46,7 +46,7 @@ from aqt.taskman import TaskManager  # noqa: E402
 APP = QCoreApplication.instance() or QCoreApplication([])
 MAIN = threading.main_thread()
 PKG = "ancp_bg_pkg"
-SETTINGS = {}
+SETTINGS = {"agentLog": False}  # keep the SPEC 36.7 audit log out of the repo's user_files
 
 
 def load_package():

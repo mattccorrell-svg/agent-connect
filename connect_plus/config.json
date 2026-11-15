@@ -8,5 +8,7 @@
     "webBackgroundReads": true,
     "preserveSuspendedOnReschedule": true,
     "suspendNewCards": false,
-    "first_aid_pdf": ""
+    "first_aid_pdf": "",
+    "devTools": false,
+    "agentLog": true
 }

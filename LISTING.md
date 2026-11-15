@@ -37,6 +37,8 @@ Start with `plusInfo` — it is the complete reference.
 
 It listens on localhost only and ships with no password, exactly like AnkiConnect. Anything that can reach the port can modify your collection. **Do not expose it to the internet or a shared network.** Set `apiKey` in the add-on config if other software on your machine shouldn't have access.
 
+The add-on test bench's `devTools` switch (off by default) goes further: with it on, anything that can reach the port can click through Anki's menus and dialogs and run JavaScript in its pages. Leave it off on the profile you study with, and set `apiKey` whenever it is on.
+
 **Requirements and caveats**
 
 - Requires **Anki 25.09 or newer**.

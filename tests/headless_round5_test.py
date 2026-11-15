@@ -133,6 +133,10 @@ SIDE_EFFECTFUL = {
     "firstAidStatus", "firstAidPick", "firstAidFind",
     # revision-23 SPEC 35: quits and reopens Anki
     "restartAnki",
+    # revision-24 SPEC 36: every test-bench action carries a preserves line,
+    # the read-only ones included (SPEC 36 intro)
+    "guiScreenshot", "guiWindows", "guiWebEval", "guiMenuAction", "guiDialogAction",
+    "addonList", "addonErrors", "addonConfig", "addonSetEnabled", "agentLog",
     # doctor (rev 24, SPEC 37): tags, Check Database, Check Media, media trash
     "findDuplicateNotes", "checkDatabase", "checkMedia", "trashUnusedMedia",
     "restoreTrashedMedia",
@@ -448,7 +452,8 @@ def test6_effective_config():
     def entry_shape(info):
         eff = info["effectiveConfig"]
         assert set(eff) == {core.CONFIG_SUSPEND_NEW_CARDS,
-                            core.CONFIG_PRESERVE_SUSPENDED}, sorted(eff)
+                            core.CONFIG_PRESERVE_SUSPENDED,
+                            "devTools", "agentLog"}, sorted(eff)  # rev 24
         for row in eff.values():
             assert set(row) == {"value", "source"}, row
             assert isinstance(row["value"], bool), row

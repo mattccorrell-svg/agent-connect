@@ -23,6 +23,7 @@ sys.dont_write_bytecode = True
 tuning = importlib.import_module(PKG + ".tuning")
 mech = importlib.import_module(PKG + ".mechanic")
 core = sys.modules[PKG + ".core"]
+dt = importlib.import_module(PKG + ".devtools")
 
 import anki.lang  # noqa: E402
 from anki.collection import Collection  # noqa: E402
@@ -155,6 +156,21 @@ def test4_validation_never_crashes():
     col.close()
 
 
+def test5_agent_log_covers_doctor_and_tuning_writes():
+    for action in ("checkDatabase", "checkMedia", "trashUnusedMedia", "restoreTrashedMedia",
+                   "updateDeckPreset", "assignDeckPreset", "createDeckPreset",
+                   "changeNoteType", "fsrsSimulate"):
+        assert dt.should_log(action, {}), action
+        assert not dt.should_log(action, {"dryRun": True}), action
+    assert not dt.should_log("findDuplicateNotes", {"fieldName": "Front"})
+    assert dt.should_log("findDuplicateNotes", {"fieldName": "Front", "tagDuplicates": True})
+    assert not dt.should_log("fsrsOptimize", {"presetName": "Default"})
+    assert dt.should_log("fsrsOptimize", {"presetName": "Default", "apply": True})
+    for action in ("collectionOverview", "collectionDoctor", "leechReport",
+                   "workloadForecast", "deckPresetReport", "noteTypeReport", "fsrsJobStatus"):
+        assert not dt.should_log(action, {}), action
+
+
 run("1 media in use (escaped, case, video, template, CSS, NFD, %20) is never unused",
     test1_media_in_use_is_never_unused)
 run("2 includeSubdecks keeps each subdeck's own limits, one undo entry",
@@ -162,6 +178,9 @@ run("2 includeSubdecks keeps each subdeck's own limits, one undo entry",
 run("3 checkDatabase refuses without a fresh backup", test3_check_database_needs_a_fresh_backup)
 run("4 preset validation: huge ints, out-of-range params, list enums -> coded errors",
     test4_validation_never_crashes)
+
+run("5 agentLog records the doctor and tuning writes, not their reads",
+    test5_agent_log_covers_doctor_and_tuning_writes)
 
 shutil.rmtree(SCRATCH, ignore_errors=True)
 passed = sum(RESULTS)

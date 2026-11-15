@@ -29,6 +29,11 @@ A value that is not a JSON boolean is ignored and the documented default above a
 
 - **`first_aid_pdf`** — default `""` (none chosen). The path of **your own** First Aid PDF, for the `firstAid*` actions (First Aid pages for AnKing cards, as in UBridge). It is set by `firstAidPick`, which opens Anki's own file dialog so **you** choose the file; no request can set it. Clear it (back to `""`) to disconnect the PDF. The PDF is only read, on this computer — never copied, changed, uploaded or sent. The first time, each page's words are noted in this add-on's `user_files/first_aid_index.json` so finding pages is quick after that; delete that file any time (it is rebuilt when needed).
 
+### Add-on test bench (SPEC 36)
+
+- **`devTools`** — default `false`. Turns on the actions that drive Anki's windows: `guiWebEval` (run JavaScript in a webview), `guiMenuAction`, `guiDialogAction`, `addonConfig` with `set`, and `addonSetEnabled`. Off, they answer `[dev_tools_disabled]`. **Security:** with `devTools` on, anything that can reach this port can click through Anki and run code in its pages, so set `apiKey` too. Meant for a sandbox Anki (`tools/anki_sandbox.py` turns it on there), not your everyday profile. Screenshots, the window list, `addonList`, `addonErrors`, `agentLog` and reading `addonConfig` work either way. Reported in `plusInfo`'s `effectiveConfig`.
+- **`agentLog`** — default `true`. Every successful write through this API (Agent Connect's and upstream's, e.g. `addNote`, `deleteNotes`; dry runs excluded) adds one line to this add-on's `user_files/agent_log.jsonl`: time, action, the parameter *names*, number counts from the result, and the undo entry. Never parameter values or field content. Rotated at about 5 MB (one older file kept). Read it with `agentLog`. Set to `false` to stop recording. An agent cannot change this key (or any of this add-on's keys) through `addonConfig`.
+
 ### Environment variables
 
 - `ANKICONNECT_PLUS_BIND_ADDRESS` — overrides `webBindAddress`.
