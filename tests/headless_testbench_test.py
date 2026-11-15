@@ -274,7 +274,11 @@ def test4_agent_log():
     assert entry == {"ts": 1000, "action": "bulkAddNotes",
                      "paramKeys": ["apiKeyish", "notes", "undoLabel"],
                      "counts": {"added": 3, "skipped": 0, "suspended": 0, "count": 7},
-                     "undoEntry": "Agent Connect: my label"}, entry
+                     "undoEntry": "Agent Connect: (custom label)"}, entry
+    assert "my label" not in json.dumps(entry)
+    default = dt.agent_log_entry("bulkAddNotes", {"notes": []},
+                                 {"undoEntry": "Agent Connect: Bulk Add"}, now_ms=1)
+    assert default["undoEntry"] == "Agent Connect: Bulk Add", default
     blob = json.dumps(entry)
     assert SECRET not in blob and "pw" not in blob.replace("paramKeys", "")
     assert dt.agent_log_entry("addNotes", {"notes": []}, [1, None, 3])["counts"] == {"items": 3}

@@ -63,7 +63,11 @@ def sandbox_home():
 
 
 def inside(path, root):
-    path, root = os.path.realpath(path), os.path.realpath(root)
+    # casefolded: macOS volumes are case-insensitive, so ~/library/... is the
+    # same folder as ~/Library/... (rev 24 review); on a case-sensitive disk
+    # this only refuses more
+    path = os.path.realpath(path).casefold()
+    root = os.path.realpath(root).casefold()
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
@@ -136,7 +140,12 @@ class Sandbox:
             return False
         out = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)],
                              capture_output=True, text=True).stdout
-        return os.path.realpath(self.launch_path) in out or self.launch_path in out
+        # the command must END with "-I <this launch.py>" (how start() runs
+        # it): a substring match could adopt a recycled pid such as
+        # `tail -f .../launch.py` (rev 24 review)
+        out = out.strip()
+        return any(out.endswith(' -I ' + path)
+                   for path in (os.path.realpath(self.launch_path), self.launch_path))
 
     def running_pid(self):
         pid = self.pid()

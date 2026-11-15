@@ -171,6 +171,46 @@ def test5_agent_log_covers_doctor_and_tuning_writes():
         assert not dt.should_log(action, {}), action
 
 
+def test6_review2_hardening():
+    import subprocess
+    import time
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    import anki_sandbox as sb_mod
+    # addonConfig reads mask secret-looking values unless devTools is on
+    config = {"apiKey": "sk-123", "nested": {"authToken": "t", "port": 8766},
+              "list": [{"password": "p"}], "hotkeyEnabled": True, "apiKeyEmpty": "",
+              "deck": "Default"}
+    out, masked = dt.redact_secrets(config)
+    assert out["apiKey"] == dt.REDACTED and out["nested"]["authToken"] == dt.REDACTED
+    assert out["list"][0]["password"] == dt.REDACTED
+    assert out["nested"]["port"] == 8766 and out["deck"] == "Default"
+    assert out["hotkeyEnabled"] is True and out["apiKeyEmpty"] == ""
+    assert sorted(masked) == ["apiKey", "list[0].password", "nested.authToken"], masked
+    assert config["apiKey"] == "sk-123"  # the original is untouched
+    # the real-Anki-folder refusal is case-insensitive (macOS volumes are)
+    real = sb_mod.REAL_ANKI_BASE
+    assert sb_mod.inside(os.path.join(real.lower(), "x", "base"), real)
+    assert sb_mod.inside(os.path.join(real.upper(), "x"), real)
+    assert not sb_mod.inside(os.path.join(SCRATCH, "x"), real)
+    # owns(): only a process whose command ends with "-I <launch.py>"
+    home = os.path.join(SCRATCH, "sbhome")
+    os.makedirs(os.path.join(home, "own"))
+    sandbox = sb_mod.Sandbox("own", home=home)
+    with open(sandbox.launch_path, "w") as fh:
+        fh.write("import time\ntime.sleep(30)\n")
+    impostor = subprocess.Popen(["/bin/sh", "-c", "sleep 30", "x", sandbox.launch_path])
+    real_proc = subprocess.Popen([sys.executable, "-I", sandbox.launch_path])
+    try:
+        time.sleep(0.5)
+        assert not sandbox.owns(impostor.pid), "adopted a process that only mentions launch.py"
+        assert sandbox.owns(real_proc.pid), "did not recognize its own launch.py process"
+    finally:
+        impostor.kill()
+        real_proc.kill()
+        impostor.wait()
+        real_proc.wait()
+
+
 run("1 media in use (escaped, case, video, template, CSS, NFD, %20) is never unused",
     test1_media_in_use_is_never_unused)
 run("2 includeSubdecks keeps each subdeck's own limits, one undo entry",
@@ -181,6 +221,9 @@ run("4 preset validation: huge ints, out-of-range params, list enums -> coded er
 
 run("5 agentLog records the doctor and tuning writes, not their reads",
     test5_agent_log_covers_doctor_and_tuning_writes)
+
+run("6 secrets masked in config reads, case-insensitive folder guard, strict pid ownership",
+    test6_review2_hardening)
 
 shutil.rmtree(SCRATCH, ignore_errors=True)
 passed = sum(RESULTS)

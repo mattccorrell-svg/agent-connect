@@ -44,7 +44,7 @@ from anki.errors import (FilteredDeckError, Interrupted, InvalidInput,
                          NetworkError, NotFoundError, SearchError, SyncError,
                          SyncErrorKind)
 
-PLUS_VERSION = "1.7.0"
+PLUS_VERSION = "1.8.0"
 # The SPEC revision this code implements, kept in lockstep with SPEC.md's
 # "Version: <PLUS_VERSION> (spec revision <PLUS_SPEC_REVISION>" header (test-
 # locked). Revision 15 is the first revision that changed what two actions DO
@@ -79,7 +79,12 @@ PLUS_VERSION = "1.7.0"
 # add-on changes load without a human; macOS only) and adds plusInfo's
 # 'instance' key so a caller can tell the reopened Anki from the old one. No
 # existing action's defaults change: minor moves (1.6.1 -> 1.7.0).
-PLUS_SPEC_REVISION = 23
+# Revision 24 (SPEC 36-39, 2026-11-15): the add-on test bench, the
+# collection doctor, tuning/restructuring, and plusInfo's token-saving
+# modes -- 28 new actions, additive; checkDatabase-style full-sync opt-ins
+# and the unused-media safety net tighten new actions only: minor moves
+# (1.7.0 -> 1.8.0).
+PLUS_SPEC_REVISION = 24
 PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "addImageOcclusionNote", "getImageOcclusionNote",
                 "updateImageOcclusionNote", "queryRevlog", "createBackup",
@@ -262,9 +267,9 @@ PLUS_ACTION_SUMMARIES = {
     "guiDialogAction": "[devTools] Press a button (by its visible text) in an open dialog, or close it, matching the window by a title substring, else an exact class name ('QMessageBox'), else text inside a title-less message box (macOS message boxes have no title) - how a test dismisses dialogs it opened. Never acts on the main window (use guiExitAnki). Deferred like a human click. Refused with [dev_tools_disabled] while devTools is false.",
     "addonList": "Read-only list of every add-on folder in addons21: folder, name, ankiwebId (numeric folders), enabled, compatible, loaded (imported this session), modifiedMs (newest file), hasConfig, version (when declared).",
     "addonErrors": "Uncaught exceptions recorded since Agent Connect loaded (sys.excepthook and threading.excepthook are wrapped and always chained, so Anki's own error dialog still appears), newest first, each attributed to the add-on folder of the innermost add-on frame (null = Anki itself); plus failedToLoad: enabled add-ons that did not import at startup. sinceMs filters, limit caps (default 20), clear=true empties the buffer after reading. Ring buffer of 200.",
-    "addonConfig": "Read an add-on's config (shipped config.json merged with the user's saved keys). With 'set' [devTools]: merge those keys in, refusing keys the add-on's config.json does not ship unless allowNewKeys=true; returns the diff and whether a restart is needed (no live config hook). dryRun=true writes nothing. Agent Connect's own config is refused (the human's to change).",
+    "addonConfig": "Read an add-on's config (shipped config.json merged with the user's saved keys); with devTools off, values under secret-looking keys (key, token, secret, password, auth, cookie, session, credential) are masked and listed in 'redacted'. With 'set' [devTools]: merge those keys in, refusing keys the add-on's config.json does not ship unless allowNewKeys=true; returns the diff and whether a restart is needed (no live config hook). dryRun=true writes nothing. Agent Connect's own config is refused (the human's to change).",
     "addonSetEnabled": "[devTools] Enable or disable an add-on by folder (takes effect when Anki restarts: restartAnki). Refuses Agent Connect itself (it would cut the API off) and refuses to enable an add-on that conflicts with an enabled one (Anki would disable it with a dialog). dryRun=true writes nothing.",
-    "agentLog": "Read the audit trail, newest first: one line per successful, non-dry-run write request (Agent Connect writes and upstream writes like addNote/deleteNotes), with ts, action, param KEYS (never values), integer counts from the result, and the undo entry name. Never field content. Config key agentLog (default true) turns recording off; user_files/agent_log.jsonl, rotated at about 5 MB.",
+    "agentLog": "Read the audit trail, newest first: one line per successful, non-dry-run write request (Agent Connect writes and upstream writes like addNote/deleteNotes), with ts, action, param KEYS (never values), integer counts from the result, and the undo entry name (a caller's custom undoLabel is logged as '(custom label)', never its text). Never field content. Config key agentLog (default true) turns recording off; user_files/agent_log.jsonl, rotated at about 5 MB.",
     # --- doctor (rev 24) ---
     "collectionOverview": "One-call 'under the hood' summary (read-only): Anki version, scheduler, FSRS on/off, collection and media sizes, note/card totals, deck tree with due/suspended/total counts, note types with note counts, presets with the decks using them, tag count, last modified. Lists capped at limit, each with its true total.",
     "collectionDoctor": "Read-only health report of the whole collection (or one deck's subtree): findings [{check, kind, severity error|warn|info, count, summary, sampleIds (capped at sampleLimit), fix: {action, params}, manualHint}]. Checks: databaseIntegrity, missingMedia, brokenClozes, emptyCards, duplicateNotes, emptyFirstField, largeFields, leeches, deckPresets, overdue, filteredDecks, emptyDecks, noteTypes, unusedTags, unusedMedia, largeMedia; pass checks=[...] for a subset. A clean collection returns no findings.",
@@ -773,7 +778,7 @@ PLUS_ACTION_RETURNS = {
     "guiDialogAction": "{window: str, pressed: str} | {window: str, closed: true}",
     "addonList": "{addons: [{folder, name, ankiwebId: int|null, enabled: bool, compatible: bool, loaded: bool, modifiedMs: int, hasConfig: bool, version: str|null}], total: int}",
     "addonErrors": "{errors: [{ts: int, addon: str|null, type: str, message: str (<=500 chars), traceback: str (last 4000 chars), source: 'excepthook'|'thread'}] (newest first, <= limit), total: int, truncated: bool, failedToLoad: [{folder, name}], capturing: bool (false = another add-on replaced the hook)}",
-    "addonConfig": "{folder, config: object|null, hasConfig: bool} (read) | {folder, config (after), changed: [{key, before, after, new: bool}], restartRecommended: bool, appliedLive: bool, liveUpdateError?: str} (set) — dryRun=true: {folder, config, changed, restartRecommended, dryRun: true}",
+    "addonConfig": "{folder, config: object|null, hasConfig: bool, redacted: [dotted key paths masked]} (read) | {folder, config (after), changed: [{key, before, after, new: bool}], restartRecommended: bool, appliedLive: bool, liveUpdateError?: str} (set) — dryRun=true: {folder, config, changed, restartRecommended, dryRun: true}",
     "addonSetEnabled": "{folder, enabled: bool, changed: bool, restartRequired: bool} — dryRun=true: {folder, dryRun: true, wouldChange: bool, enabled: bool}",
     "agentLog": "{entries: [{ts: int, action: str, paramKeys: [str], counts: {key: int}, undoEntry?: str}] (newest first, <= limit), total: int, truncated: bool, enabled: bool, file: str}",
 }

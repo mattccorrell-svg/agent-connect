@@ -151,7 +151,11 @@ def agent_log_entry(action, params, result, now_ms=None):
                     counts[str(key)] = len(value)
             undo = result.get('undoEntry')
             if isinstance(undo, str):
-                entry['undoEntry'] = undo
+                # a caller's undoLabel is free text (it could hold a search
+                # or card text): log the default labels, never custom ones
+                custom = isinstance(params, dict) and params.get('undoLabel')
+                entry['undoEntry'] = (core.UNDO_LABEL_PREFIX + '(custom label)'
+                                      if custom else undo)
         elif isinstance(result, list):
             counts['items'] = len(result)
     entry['counts'] = counts
@@ -772,3 +776,37 @@ def addon_version(path, meta):
     except (OSError, ValueError):
         pass
     return None
+
+
+# addonConfig reads with devTools off (rev 24 review): another add-on's
+# config can hold API keys and tokens; their values are masked unless the
+# user turned devTools on.
+_SECRET_KEY = re.compile(r'key|token|secret|passw|auth|cookie|session|credential',
+                         re.IGNORECASE)
+REDACTED = '<redacted: turn on devTools to read>'
+
+
+def redact_secrets(value, path=''):
+    """Copy of value with secret-looking keys' non-empty values masked;
+    returns (copy, [dotted paths masked])."""
+    masked = []
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            here = '{}.{}'.format(path, key) if path else str(key)
+            if _SECRET_KEY.search(str(key)) and item not in (None, '', [], {}) \
+                    and not isinstance(item, bool):
+                out[key] = REDACTED
+                masked.append(here)
+            else:
+                out[key], inner = redact_secrets(item, here)
+                masked.extend(inner)
+        return out, masked
+    if isinstance(value, list):
+        out = []
+        for i, item in enumerate(value):
+            item, inner = redact_secrets(item, '{}[{}]'.format(path, i))
+            out.append(item)
+            masked.extend(inner)
+        return out, masked
+    return value, masked

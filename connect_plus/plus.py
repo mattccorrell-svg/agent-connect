@@ -2096,7 +2096,11 @@ class PlusMixin:
         manager = self._plusAddonFolder(folder)
         if set is None:
             config = manager.getConfig(folder)
-            return {'folder': folder, 'config': config, 'hasConfig': config is not None}
+            masked = []
+            if config is not None and not self._plusDevToolsOn():
+                config, masked = devtools.redact_secrets(config)
+            return {'folder': folder, 'config': config, 'hasConfig': config is not None,
+                    'redacted': masked}
         self._plusGate('addonConfig')
         devtools.check_bool(dryRun, 'dryRun')
         devtools.check_bool(allowNewKeys, 'allowNewKeys')
