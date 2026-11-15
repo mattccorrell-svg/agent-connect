@@ -2159,9 +2159,10 @@ class AnkiConnect(plus.PlusMixin):
 
     @util.api()
     def guiExitAnki(self):
-        timer = QTimer()
-        timer.timeout.connect(self.window().close)
-        timer.start(1000) # 1s should be enough to allow the response to be sent.
+        # Agent Connect fix: upstream started a parentless local QTimer, which
+        # Python could garbage-collect before it fired, so Anki often never
+        # closed. QTimer.singleShot keeps its own reference.
+        QTimer.singleShot(1000, self.window().close)  # 1s lets the response go out
 
 
     @util.api()
