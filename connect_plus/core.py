@@ -42,7 +42,7 @@ from anki.errors import (FilteredDeckError, Interrupted, InvalidInput,
                          NetworkError, NotFoundError, SearchError, SyncError,
                          SyncErrorKind)
 
-PLUS_VERSION = "1.6.0"
+PLUS_VERSION = "1.7.0"
 # The SPEC revision this code implements, kept in lockstep with SPEC.md's
 # "Version: <PLUS_VERSION> (spec revision <PLUS_SPEC_REVISION>" header (test-
 # locked). Revision 15 is the first revision that changed what two actions DO
@@ -69,7 +69,15 @@ PLUS_VERSION = "1.6.0"
 # own PDF: firstAidStatus/firstAidPick/firstAidFind/firstAidPage, ported from
 # UBridge) and changes NO existing action's defaults: same rule, minor moves
 # (1.5.0 -> 1.6.0).
-PLUS_SPEC_REVISION = 21
+# Revision 22 (SPEC 3.1 amended) runs read-only requests on Anki's collection
+# worker thread so a long search stops freezing the Anki window. No action's
+# params, defaults, keys or results change, so only the PATCH moves
+# (1.6.0 -> 1.6.1).
+# Revision 23 adds ONE action (SPEC 35, restartAnki — quit and reopen Anki so
+# add-on changes load without a human; macOS only) and adds plusInfo's
+# 'instance' key so a caller can tell the reopened Anki from the old one. No
+# existing action's defaults change: minor moves (1.6.1 -> 1.7.0).
+PLUS_SPEC_REVISION = 23
 PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "addImageOcclusionNote", "getImageOcclusionNote",
                 "updateImageOcclusionNote", "queryRevlog", "createBackup",
@@ -137,6 +145,8 @@ PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "firstAidFind",
                 # one page of that PDF as a PNG, the tag's headings highlighted (read-only, drawn in memory)
                 "firstAidPage",
+                # quit Anki and reopen it (macOS) so add-on changes load without a human; poll plusInfo's instance.pid
+                "restartAnki",
                 "plusInfo"]
 # One-line summaries served by plusInfo's actionDocs (SPEC 4.9): the
 # discoverability surface for LLM callers. Keep every PLUS_ACTIONS name
@@ -182,7 +192,8 @@ PLUS_ACTION_SUMMARIES = {
     "firstAidPick": "Open Anki's own file dialog so the HUMAN chooses their First Aid PDF; saves its path in config key 'first_aid_pdf', starts indexing it, and answers with firstAidStatus's shape — or {cancelled: true}. The path never travels in a request: only this dialog sets it. Blocks until the dialog closes (other requests are still answered meanwhile); a second firstAidPick while the dialog is open is [validation_error]; before Anki's main window is up it is [collection_unavailable] (retryable). When this Anki can't read PDFs it opens nothing and returns the status (problem 'unavailable').",
     "firstAidFind": "Map AnKing First Aid tags ('#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma', with or without a trailing '::Extra'; at most 100 per call) to pages of the user's own First Aid PDF, by text search (UBridge's matcher: a numbered topic is placed IN ORDER with its section's other topics, read once from the collection's own #FirstAid tags, so a name on an earlier flowchart page doesn't win). pages[tag] is {page (0-based), label (the number printed on that page)} or null (not a First Aid topic tag, or no page has it). While the index isn't ready, pages is {} — poll firstAidStatus; like it, this starts indexing a chosen PDF that isn't indexed yet. near is how many pages a viewer may turn to either side of a topic's own. Never touches the network; reads the collection's tag list only.",
     "firstAidPage": "Draw ONE page of the user's First Aid PDF as a PNG, 1400 px wide (UBridge's renderer), with the tag's headings lightly highlighted when 'tag' (a First Aid tag, as for firstAidFind) is given. A page outside the PDF is [invalid_param]; no PDF chosen, or the file gone, is [not_found]; a PDF this Anki can't draw is [unsupported_format]. Read-only: drawn in memory and returned, never written to disk, and it starts no indexing.",
-    "plusInfo": "Name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), and a 'recipes' list of named call patterns; works before a profile is open.",
+    "restartAnki": "Quit Anki and open it again (macOS only), so add-on changes load without a human restarting it. Answers first, then Anki closes about half a second later through its normal quit path (the collection is saved as on any quit) and a small helper process reopens the same Anki app once the old one has exited. syncOnClose=false (default) skips only the close-time AnkiWeb sync; the reopened profile still runs Anki's own sync-on-open when auto sync is on (reported as reopenSyncs), and every add-on's startup work runs again (AnkiHub's sync on startup included, if you turned it on). To wait for it: poll plusInfo until instance.pid differs from the pid this returned (connection refused in between is normal). An Add window with unsaved input makes Anki ask the human before closing; if they cancel, Anki stays open and nothing reopens. A second call while one is pending returns {scheduled: false, reason: 'already_scheduled'}. dryRun=true reports what would happen and does nothing.",
+    "plusInfo": "Name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), 'instance' (this Anki process's pid and when Agent Connect loaded, so a caller can tell a restarted Anki from the old one), and a 'recipes' list of named call patterns; works before a profile is open.",
 }
 
 # plusInfo actionDocs 'returns' (SPEC 4.9, revision 13 — round-3 field feedback
@@ -497,6 +508,16 @@ PLUS_ACTION_RETURNS = {
         "label: str (the page number printed on it), pageCount: int} — with 'tag', that "
         "topic's headings (then its parent's) are lightly highlighted where they appear on "
         "this page; nothing is highlighted on a page that doesn't have them.",
+    "restartAnki":
+        "{scheduled: true, pid: int (THIS Anki process; the reopened one has a new pid), "
+        "relaunch: {app: str} (the .app bundle being reopened) | {bundleId: str} (when the "
+        "running Anki is not inside a .app, macOS opens it by bundle id), syncOnClose: bool, "
+        "reopenSyncs: bool (auto sync is on and you are logged in to AnkiWeb, so Anki's own "
+        "sync-on-open will run), closeInMs: int, giveUpSecs: int (the helper stops waiting "
+        "for Anki to exit after this long and reopens nothing)} — or {scheduled: false, "
+        "reason: 'already_scheduled', pid} while one is pending (a normal response, NOT an "
+        "error). dryRun=true: {dryRun: true, wouldRestart: true, pid, relaunch, syncOnClose, "
+        "reopenSyncs, giveUpSecs}, nothing done.",
     "plusInfo":
         "{name: str, version: str, specRevision: int (the SPEC revision this build "
         "implements; version's minor moves whenever DEFAULT BEHAVIOR does, so a cached "
@@ -510,7 +531,9 @@ PLUS_ACTION_RETURNS = {
         "ladder the write actions use (SPEC 31.3): source 'user_config' means the key sits in "
         "the user's SAVED add-on config — saving Anki's config dialog once stores every key, "
         "after which both legitimately report it — and with no aqt.mw (headless) both report "
-        "the shipped default. recipes: [{name, description, example}], docs: {plus, upstream, "
+        "the shipped default. instance: {pid: int (this Anki process), loadedMs: int (epoch "
+        "ms when Agent Connect loaded, about when Anki started)} — a different pid means Anki "
+        "restarted (SPEC 35). recipes: [{name, description, example}], docs: {plus, upstream, "
         "upstreamSource}}",
 }
 
@@ -687,6 +710,16 @@ PLUS_ACTION_PRESERVES = {
         "first_aid_index.json in the add-on's user_files folder. Cancelling writes nothing. "
         "GUI side effect, disclosed: a modal file dialog over Anki until the human chooses "
         "or cancels.",
+    "restartAnki":
+        "The collection: this action reads and writes none of it. Anki's own quit path saves "
+        "it exactly as when you quit by hand (with any backup that is due). syncOnClose=false "
+        "skips only the close-time AnkiWeb sync; nothing is lost, the reopened profile syncs "
+        "on open when auto sync is on. NOT preserved, by design: every open Anki window "
+        "closes (Browser, Add, editors, a review in progress returns to the deck list), and "
+        "every add-on starts fresh, running its startup work again — including AnkiHub's own "
+        "sync on startup, if enabled, which can replace local-only edits to AnkiHub-managed "
+        "notes. An Add window holding unsaved input makes Anki ask the human first; cancelling "
+        "keeps Anki open and nothing reopens.",
 }
 
 DOCS_UPSTREAM = "https://foosoft.net/projects/anki-connect/"
@@ -774,9 +807,10 @@ PLUS_ERROR_CODE_DOCS = {
         'An atomic batch hit a hard error and was rolled back completely; a JSON report follows '
         'the message prefix. Nothing was written.'},
     'collection_unavailable': {'reachable': True, 'meaning':
-        'No collection is open (Anki is on the profile screen); or, for firstAidPick, Anki\'s '
-        'main window is not up yet, so there is nowhere to show the file dialog. RETRYABLE: '
-        'the identical call succeeds once a profile is open.'},
+        'No collection is open (Anki is on the profile screen); or, for firstAidPick and '
+        'restartAnki, Anki\'s main window is not up yet, so there is nowhere to show the file '
+        'dialog / nothing to close yet. RETRYABLE: the identical call succeeds once a profile '
+        'is open.'},
     'sync_in_progress': {'reachable': True, 'meaning':
         'A syncNow job is mid-flight and the backend holds the collection lock, so this action '
         'was refused rather than blocking Anki. RETRYABLE: poll syncStatus until job.state '
@@ -806,8 +840,9 @@ PLUS_ERROR_CODE_DOCS = {
         'image, a crop that would drop every occlusion, a deck action aimed at the wrong deck '
         'kind (emptyFilteredDeck/rebuildFilteredDeck on a regular deck; createFilteredDeck '
         'under a filtered parent, or matching zero gatherable cards — nothing is created), '
-        'AnkiHub HTTP 400, note already on AnkiHub, and firstAidPick while its file dialog is '
-        'already open (answer that dialog first).'},
+        'AnkiHub HTTP 400, note already on AnkiHub, firstAidPick while its file dialog is '
+        'already open (answer that dialog first), and restartAnki off macOS (quit and reopen '
+        'Anki by hand there).'},
     'incompatible_ankihub_addon': {'reachable': True, 'meaning':
         'The AnkiHub add-on is missing, disabled, was not loaded this session, or has drifted '
         'from the version this bridge was tested against. The bridge is unusable either way.'},
@@ -826,7 +861,7 @@ PLUS_ERROR_CODE_DOCS = {
 # The one boundary rule a client cannot infer from a single response (SPEC 25,
 # revision 13): the '[code] ' prefix is NOT universal across this server.
 PLUS_ERROR_PREFIX_NOTE = (
-    "Prefixing boundary: errors from the 41 Agent Connect actions AND the dispatcher's unknown-action "
+    "Prefixing boundary: errors from the 42 Agent Connect actions AND the dispatcher's unknown-action "
     "error carry a '[code] ' prefix and populate the response's errorCode/retryable fields. "
     "EVERY OTHER error is passed through verbatim and UNPREFIXED, with errorCode: null and "
     "retryable: null — that is the ~90 UPSTREAM AnkiConnect actions, the dispatcher's api-key "
@@ -1117,6 +1152,20 @@ PLUS_RECIPES = [
                         "the computer."),
         'example': {'action': 'firstAidFind',
                     'params': {'tags': ['#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma']}},
+    },
+    {
+        'name': 'restart and wait',
+        'description': ("Load add-on changes without a human (revision 23, SPEC 35; macOS). "
+                        "Call restartAnki and keep its pid. Then call plusInfo about once a "
+                        "second: connection refused while Anki is down is normal. When "
+                        "plusInfo answers with instance.pid different from that pid, the "
+                        "reopened Anki is up with the new add-on code loaded. Allow up to "
+                        "giveUpSecs. If plusInfo keeps answering with the OLD pid, Anki did "
+                        "not close: usually an Add window asking whether to discard unsaved "
+                        "input. Nothing reopens in that case. Before restarting, finish or sync "
+                        "local-only edits to AnkiHub-managed notes: the reopened profile runs "
+                        "every add-on's startup work again, AnkiHub's own sync included."),
+        'example': {'action': 'restartAnki', 'params': {}},
     },
 ]
 
@@ -4079,6 +4128,8 @@ FILTERED_DECK_ORDERS = {
     'reverseAdded': 7,
     'retrievabilityAscending': 8,
     'retrievabilityDescending': 9,
+    # Anki 26.9 added an 11th order (label 'Relative overdueness').
+    'relativeOverdueness': 10,
 }
 _FILTERED_DECK_ORDER_NAMES = {v: k for k, v in FILTERED_DECK_ORDERS.items()}
 # SearchTerm.limit is an unsigned 32-bit proto field: 2**32 raises a raw
@@ -4129,6 +4180,17 @@ def _validate_filter_term(col, search_query, limit, order, prefix, default_order
         raise PlusError('invalid_param',
                         'invalid parameter: {}order: one of {} required'.format(
                             prefix, sorted(FILTERED_DECK_ORDERS)))
+    try:
+        offered = len(col.sched.filtered_deck_order_labels())
+    except Exception:
+        offered = len(FILTERED_DECK_ORDERS)
+    if FILTERED_DECK_ORDERS[order] >= offered:
+        # e.g. relativeOverdueness on Anki < 26.9: the open proto would
+        # store an order this Anki cannot sort by.
+        raise PlusError('invalid_param',
+                        'invalid parameter: {}order: {} needs a newer Anki '
+                        '(this one offers {} orders)'.format(
+                            prefix, order, offered))
     return normalized, limit, FILTERED_DECK_ORDERS[order], order
 
 

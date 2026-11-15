@@ -10,6 +10,7 @@
 # Support/Anki2/. ZERO NETWORK by construction AND by enforcement (socket
 # guard installed before anki loads; the suite fails on any attempt).
 
+import _suite_expected as EXPECTED
 import base64
 import importlib.util
 import os
@@ -527,7 +528,7 @@ def test9_actions_registered():
     # 37 = 26 + round-3 SPEC 26 undoStatus + round-4 SPEC 28 + SPEC 29/30
     #      + revision-19 SPEC 32 (createFilteredDeck, rebuildFilteredDeck)
     #      + revision-20 SPEC 33 (ankihubStageOptionalTagSuggestion)
-    assert len(core.PLUS_ACTIONS) == 41, len(core.PLUS_ACTIONS)
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(core.PLUS_ACTIONS)
     assert "undoStatus" in core.PLUS_ACTIONS
     assert set(core.PLUS_ACTIONS) == set(core.PLUS_ACTION_SUMMARIES)
     assert core.PLUS_ACTION_SUMMARIES["mediaExists"]

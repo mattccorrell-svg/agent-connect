@@ -23,6 +23,7 @@
 #
 # Uses a FRESH scratch collection; never touches ~/Library/Application Support/Anki2/.
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import json
@@ -130,6 +131,8 @@ SIDE_EFFECTFUL = {
     # revision-21 SPEC 34: write the First Aid index (and, for the pick,
     # the config key); firstAidPage is read-only and has no entry
     "firstAidStatus", "firstAidPick", "firstAidFind",
+    # revision-23 SPEC 35: quits and reopens Anki
+    "restartAnki",
 }
 
 
@@ -181,8 +184,8 @@ def test1_stale_default_sweep():
         assert token in spec_text, token
 
     # version/revision moved (revision-20 minor bump: new capability)
-    assert core.PLUS_VERSION == "1.6.0", core.PLUS_VERSION
-    assert core.PLUS_SPEC_REVISION == 21, core.PLUS_SPEC_REVISION
+    assert core.PLUS_VERSION == EXPECTED.VERSION, core.PLUS_VERSION
+    assert core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION, core.PLUS_SPEC_REVISION
 
     # README + config.md name the new surfaces
     readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()

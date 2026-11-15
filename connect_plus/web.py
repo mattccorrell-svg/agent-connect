@@ -42,11 +42,17 @@ class WebClient:
         self.handler = handler
         self.readBuff = bytes()
         self.writeBuff = bytes()
+        # True while a request's reply is being computed off the main thread
+        # (SPEC 3.1, revision 22): the client is kept, nothing is read or sent.
+        self.pending = False
 
 
     def advance(self, recvSize=1024):
         if self.sock is None:
             return False
+
+        if self.pending:
+            return True
 
         rlist, wlist = select.select([self.sock], [self.sock], [], 0)[:2]
         self.sock.settimeout(5.0)
@@ -66,7 +72,8 @@ class WebClient:
                 req, length = self.parseRequest(self.readBuff)
                 if req is not None:
                     self.readBuff = self.readBuff[length:]
-                    self.writeBuff += self.handler(req)
+                    self.pending = True
+                    self.handler(req, self.respond)
                     break
 
 
@@ -82,6 +89,13 @@ class WebClient:
                 self.close()
                 return False
         return True
+
+
+    def respond(self, resp):
+        """Queue the reply; called on the main thread, right away or later."""
+        self.pending = False
+        if self.sock is not None:
+            self.writeBuff += resp
 
 
     def close(self):
@@ -125,8 +139,11 @@ class WebClient:
 #
 
 class WebServer:
-    def __init__(self, handler):
+    def __init__(self, handler, offload=None):
         self.handler = handler
+        # offload(params, finish) -> bool: True when it took the request and
+        # will call finish(body) on the main thread later (SPEC 3.1, revision 22)
+        self.offload = offload
         self.clients = []
         self.sock = None
 
@@ -162,7 +179,16 @@ class WebServer:
         self.sock.listen(util.setting('webBacklog'))
 
 
-    def handlerWrapper(self, req):
+    def handlerWrapper(self, req, respond):
+        """Answer req by calling respond(bytes) exactly once, on the main thread."""
+        resp = self.handleRequest(req, respond)
+        if resp is not None:
+            respond(resp)
+
+
+    def handleRequest(self, req, respond):
+        """The response bytes, or None when the reply was offloaded and will
+        reach respond() later."""
         allowed, corsOrigin = self.allowOrigin(req)
 
         if req.method == b'OPTIONS':
@@ -199,7 +225,14 @@ class WebServer:
                 params['params']['origin'] = b'origin' in req.headers and req.headers[b'origin'].decode() or ''
                 if not allowed :
                     corsOrigin = params['params']['origin']
-                        
+
+            if self.offload is not None:
+                def finish(body, corsOrigin=corsOrigin):
+                    respond(self.buildResponse(self.buildHeaders(corsOrigin, body), body))
+
+                if self.offload(params, finish):
+                    return None
+
             body = json.dumps(self.handler(params)).encode('utf-8')
             headers = self.buildHeaders(corsOrigin, body)
         else :

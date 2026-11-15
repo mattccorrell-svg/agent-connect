@@ -16,6 +16,7 @@
 #
 # Uses a FRESH scratch collection; never touches ~/Library/Application Support/Anki2/.
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import os
@@ -446,7 +447,7 @@ def test10_lockstep_and_wrappers():
         assert core.PLUS_ACTION_RETURNS[name].startswith("{"), name
     # 36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion
     # 37 -> 41: revision-21 SPEC 34 adds the four First Aid actions
-    assert len(core.PLUS_ACTIONS) == 41, len(core.PLUS_ACTIONS)
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(core.PLUS_ACTIONS)
     assert core.PLUS_ACTIONS[-1] == "plusInfo"
     assert core.UNDO_RENAME_DECK == "Agent Connect: Rename Deck"
     assert core.UNDO_BULK_FLAG == "Agent Connect: Bulk Flag"
@@ -454,7 +455,7 @@ def test10_lockstep_and_wrappers():
     # revision 17: the occupied-name refusal made 'duplicate' reachable
     assert core.PLUS_ERROR_CODE_DOCS["duplicate"]["reachable"] is True
     assert core.PLUS_ERROR_CODES["duplicate"] is False  # still not retryable
-    assert "41 Agent Connect actions" in core.PLUS_ERROR_PREFIX_NOTE
+    assert ("%d Agent Connect actions" % EXPECTED.ACTIONS) in core.PLUS_ERROR_PREFIX_NOTE
 
     plus = _load_plus()
     util_mod = sys.modules["ancp_r4_pkg.util"]

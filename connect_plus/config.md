@@ -10,6 +10,7 @@ A personal fork of [AnkiConnect](https://foosoft.net/projects/anki-connect/) by 
 - **`webBindPort`** — default `8766`. Port the server listens on. Stock AnkiConnect defaults to 8765; keeping these distinct lets both add-ons run at once.
 - **`webCorsOriginList`** — default `["http://localhost"]`. Origins allowed CORS access. The `ANKICONNECT_PLUS_CORS_ORIGIN` environment variable appends one more origin.
 - **`ignoreOriginList`** — default `[]`. Origins that are silently denied without prompting.
+- **`webBackgroundReads`** — default `true`. Read-only requests (`findCards`, `findNotes`, `notesInfo`, `notesSlim` and the other actions listed in SPEC §3.1, or a `multi` made only of them) run on Anki's background collection worker, the way Anki's own Browse searches do, so a long search no longer freezes the Anki window. Anything that writes, opens a window, or arrives during a sync still runs on the main thread. Set to `false` to put every request back on the main thread.
 
 ### Suspension control
 

@@ -10,6 +10,7 @@
 # Support/Anki2/. ZERO NETWORK by construction AND by enforcement (socket
 # guard installed before anki loads; the suite fails on any attempt).
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import json
@@ -709,7 +710,7 @@ def test12_plusinfo_returns_and_error_codes():
     # (36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion)
     assert set(pkg_core.PLUS_ACTION_RETURNS) == set(pkg_core.PLUS_ACTIONS), \
         sorted(set(pkg_core.PLUS_ACTION_RETURNS) ^ set(pkg_core.PLUS_ACTIONS))
-    assert len(pkg_core.PLUS_ACTIONS) == 41, len(pkg_core.PLUS_ACTIONS)
+    assert len(pkg_core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(pkg_core.PLUS_ACTIONS)
     for name in pkg_core.PLUS_ACTIONS:
         entry = info["actionDocs"][name]
         # revision 18: side-effectful actions carry a fourth key, 'preserves'

@@ -79,6 +79,8 @@ DEFAULT_CONFIG = {
     'webCorsOriginList': ['http://localhost'],
     'ignoreOriginList': [],
     'webTimeout': 10000,
+    # SPEC 3.1 (revision 22): read-only requests run on Anki's collection worker
+    'webBackgroundReads': True,
     # SPEC 27 suspension control (revision 16 split): preserveSuspendedOnReschedule
     # ships True (protects against Anki's silent resurrection of suspended cards);
     # suspendNewCards ships False (stock-compatible; opt in for the suspended-draft

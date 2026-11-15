@@ -45,6 +45,7 @@
 # ~/Library/Application Support/Anki2/. A process-wide socket deny-guard
 # makes any network attempt an immediate failure.
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import os
@@ -724,26 +725,26 @@ def test6_lifecycle():
 #     the served preserves lines are the empirically verified ones
 # ===========================================================================
 def test7_lockstep():
-    assert core.PLUS_VERSION == "1.6.0", core.PLUS_VERSION
-    assert core.PLUS_SPEC_REVISION == 21, core.PLUS_SPEC_REVISION
+    assert core.PLUS_VERSION == EXPECTED.VERSION, core.PLUS_VERSION
+    assert core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION, core.PLUS_SPEC_REVISION
     # 36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion
     # 37 -> 41: revision-21 SPEC 34 adds the four First Aid actions
-    assert len(core.PLUS_ACTIONS) == 41, len(core.PLUS_ACTIONS)
-    assert len(set(core.PLUS_ACTIONS)) == 41, "duplicate action names"
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(core.PLUS_ACTIONS)
+    assert len(set(core.PLUS_ACTIONS)) == EXPECTED.ACTIONS, "duplicate action names"
     for action in ("createFilteredDeck", "rebuildFilteredDeck"):
         assert action in core.PLUS_ACTIONS, action
 
     # the SPEC.md header names the same version + revision
     with open(os.path.join(REPO, "SPEC.md"), encoding="utf-8") as handle:
         head = handle.read(8192)
-    assert "Version: 1.6.0 (spec revision 21" in head, \
+    assert "Version: %s (spec revision %d" % (EXPECTED.VERSION, EXPECTED.SPEC_REVISION) in head, \
         "SPEC.md header disagrees with core constants"
 
     info = stubbed_info()
-    assert info["version"] == "1.6.0" and info["specRevision"] == 21
-    assert len(info["actions"]) == 41
+    assert info["version"] == EXPECTED.VERSION and info["specRevision"] == EXPECTED.SPEC_REVISION
+    assert len(info["actions"]) == EXPECTED.ACTIONS
     assert set(info["actions"]) == set(core.PLUS_ACTIONS)
-    assert len(info["actionDocs"]) == 41
+    assert len(info["actionDocs"]) == EXPECTED.ACTIONS
 
     # both actions' docs served complete; preserves is the same line the
     # empirical tests above verified (suspension/burial never gathered,

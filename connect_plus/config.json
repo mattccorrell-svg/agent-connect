@@ -5,6 +5,7 @@
     "webBindPort": 8766,
     "webCorsOriginList": ["http://localhost"],
     "ignoreOriginList": [],
+    "webBackgroundReads": true,
     "preserveSuspendedOnReschedule": true,
     "suspendNewCards": false,
     "first_aid_pdf": ""

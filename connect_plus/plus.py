@@ -21,6 +21,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -237,6 +238,42 @@ def plus_api(guard_sync=True):
                 raise core.PlusError('internal', str(e)) from e
         return util.api()(wrapper)
     return decorator
+
+
+# restartAnki (SPEC 35). The helper is a tiny shell process started BEFORE
+# Anki closes: it waits for this pid to exit and only then reopens the app, so
+# the new Anki never meets the old one's single-instance check or its port.
+RESTART_CLOSE_DELAY_MS = 500   # lets the HTTP answer go out before the window closes
+RESTART_GIVE_UP_SECS = 90      # a human may be answering a discard prompt meanwhile
+RESTART_BUNDLE_ID = 'net.ankiweb.anki'
+RESTART_HELPER_SCRIPT = (
+    'pid=$1; secs=$2; shift 2; n=0; '
+    'while kill -0 "$pid" 2>/dev/null; do '
+    'n=$((n+1)); [ "$n" -gt $((secs*4)) ] && exit 1; sleep 0.25; done; '
+    'sleep 1; exec "$@"')
+RESTART_NOT_MACOS_MESSAGE = ('restartAnki only knows how to reopen Anki on macOS so far - '
+                             'quit and reopen Anki by hand')
+RESTART_NO_WINDOW_MESSAGE = ("Anki's main window is not up yet, so there is nothing to "
+                             "restart - retry in a moment")
+# plusInfo 'instance': when this add-on loaded, about when Anki started
+_LOADED_MS = int(time.time() * 1000)
+
+
+def _restart_relaunch_target(executable):
+    """{'app': path} for the OUTERMOST .app bundle holding executable, else
+    {'bundleId': ...}. Outermost, because the Python framework bundled inside
+    Anki.app can carry a nested Python.app of its own."""
+    parts = os.path.realpath(executable).split(os.sep)
+    for i, part in enumerate(parts):
+        if part.endswith('.app'):
+            return {'app': os.sep.join(parts[:i + 1])}
+    return {'bundleId': RESTART_BUNDLE_ID}
+
+
+def _restart_open_argv(relaunch):
+    if 'app' in relaunch:
+        return ['/usr/bin/open', relaunch['app']]
+    return ['/usr/bin/open', '-b', relaunch['bundleId']]
 
 
 def _reap_stale_sync_job(job):
@@ -1525,6 +1562,76 @@ class PlusMixin:
                 'page': page, 'label': label, 'pageCount': pageCount}
 
 
+    # guard_sync stays on: quitting mid-syncNow would cut the sync off, so a
+    # running job refuses with the retryable [sync_in_progress] (SPEC 25.2)
+    @plus_api()
+    def restartAnki(self, syncOnClose=False, dryRun=False):
+        if not isinstance(syncOnClose, bool):
+            raise core.PlusError('invalid_param', 'invalid parameter: syncOnClose: boolean required')
+        if not isinstance(dryRun, bool):
+            raise core.PlusError('invalid_param', 'invalid parameter: dryRun: boolean required')
+        if sys.platform != 'darwin':
+            raise core.PlusError('validation_error', RESTART_NOT_MACOS_MESSAGE)
+        mw = util.aqt.mw
+        if mw is None:
+            raise core.PlusError('collection_unavailable', RESTART_NO_WINDOW_MESSAGE)
+        if getattr(self, '_plusRestart', None) is not None:
+            return {'scheduled': False, 'reason': 'already_scheduled', 'pid': os.getpid()}
+
+        relaunch = _restart_relaunch_target(sys.executable)
+        # on the profile screen there is no profile to read the setting from
+        reopenSyncs = bool(mw.col is not None and mw.pm.auto_syncing_enabled()
+                           and mw.pm.sync_auth() is not None)
+        if dryRun:
+            return {'dryRun': True, 'wouldRestart': True, 'pid': os.getpid(),
+                    'relaunch': relaunch, 'syncOnClose': syncOnClose,
+                    'reopenSyncs': reopenSyncs, 'giveUpSecs': RESTART_GIVE_UP_SECS}
+
+        argv = (['/bin/sh', '-c', RESTART_HELPER_SCRIPT, 'agent-connect-restart',
+                 str(os.getpid()), str(RESTART_GIVE_UP_SECS)]
+                + _restart_open_argv(relaunch))
+        try:
+            helper = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, close_fds=True,
+                                      start_new_session=True)
+        except OSError as e:
+            # nothing is closed yet: Anki carries on as if never asked
+            raise core.PlusError('internal', 'could not start the helper that reopens '
+                                 'Anki, so Anki was not closed: {}'.format(e)) from e
+        self._plusRestart = {'helper': helper, 'syncOnClose': syncOnClose}
+        from aqt.qt import QTimer
+        QTimer.singleShot(RESTART_CLOSE_DELAY_MS, self._plusRestartClose)
+        # still running once the helper has given up = the quit was cancelled
+        QTimer.singleShot((RESTART_GIVE_UP_SECS + 5) * 1000, self._plusRestartAbandoned)
+        return {'scheduled': True, 'pid': os.getpid(), 'relaunch': relaunch,
+                'syncOnClose': syncOnClose, 'reopenSyncs': reopenSyncs,
+                'closeInMs': RESTART_CLOSE_DELAY_MS, 'giveUpSecs': RESTART_GIVE_UP_SECS}
+
+
+    def _plusRestartClose(self):
+        mw = util.aqt.mw
+        if mw is None or getattr(self, '_plusRestart', None) is None:
+            return
+        if not self._plusRestart['syncOnClose']:
+            # aqt asks mw.can_auto_sync() on the way out; an instance attribute
+            # shadows the method for this quit only (_plusRestartAbandoned
+            # removes it again if the human cancels the quit)
+            mw.can_auto_sync = lambda: False
+        mw.close()  # Anki's own quit path, as if the human closed the window
+
+
+    def _plusRestartAbandoned(self):
+        pending = getattr(self, '_plusRestart', None)
+        if pending is None:
+            return
+        self._plusRestart = None
+        mw = util.aqt.mw
+        if mw is not None:
+            mw.__dict__.pop('can_auto_sync', None)
+        pending['helper'].poll()  # reap the helper, which gave up by now
+
+
     # guard_sync=False: pure reflection over module constants and the wrapper
     # signatures — no collection access at all, and discoverability must keep
     # working before a profile is open and during a sync (SPEC 4.9, 25.2)
@@ -1591,6 +1698,9 @@ class PlusMixin:
                     core.CONFIG_PRESERVE_SUSPENDED,
                     core.DEFAULT_PRESERVE_SUSPENDED_ON_RESCHEDULE),
             },
+            # which Anki process answered (SPEC 35): a new pid after
+            # restartAnki means the reopened Anki is up
+            'instance': {'pid': os.getpid(), 'loadedMs': _LOADED_MS},
             # where the '[code] ' prefix and the errorCode/retryable response
             # fields do and do NOT apply (Plus + unknown-action vs upstream)
             'errorPrefixNote': core.PLUS_ERROR_PREFIX_NOTE,

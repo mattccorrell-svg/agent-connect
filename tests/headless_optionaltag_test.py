@@ -14,6 +14,7 @@
 # only read their signatures. Uses a FRESH scratch collection; never touches
 # ~/Library/Application Support/Anki2/.
 
+import _suite_expected as EXPECTED
 import contextlib
 import importlib
 import importlib.util
@@ -339,11 +340,11 @@ def test1_registry_lockstep():
     assert core.PLUS_ACTIONS[-1] == "plusInfo"
     # 36 -> 37: revision-20 SPEC 33 adds this suite's action
     # 37 -> 41: revision-21 SPEC 34 adds the four First Aid actions
-    assert len(core.PLUS_ACTIONS) == 41, len(core.PLUS_ACTIONS)
-    assert len(set(core.PLUS_ACTIONS)) == 41, "duplicate action names"
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(core.PLUS_ACTIONS)
+    assert len(set(core.PLUS_ACTIONS)) == EXPECTED.ACTIONS, "duplicate action names"
 
-    assert core.PLUS_VERSION == "1.6.0", core.PLUS_VERSION
-    assert core.PLUS_SPEC_REVISION == 21, core.PLUS_SPEC_REVISION
+    assert core.PLUS_VERSION == EXPECTED.VERSION, core.PLUS_VERSION
+    assert core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION, core.PLUS_SPEC_REVISION
 
     summary = core.PLUS_ACTION_SUMMARIES[name]
     assert "HUMAN" in summary and "Submit" in summary, summary
@@ -393,18 +394,18 @@ def test1_registry_lockstep():
     # SPEC / README / SKILL lockstep
     with open(os.path.join(REPO, "SPEC.md"), encoding="utf-8") as fh:
         spec_text = fh.read()
-    assert "Version: 1.6.0 (spec revision 21" in spec_text[:8192]
+    assert "Version: %s (spec revision %d" % (EXPECTED.VERSION, EXPECTED.SPEC_REVISION) in spec_text[:8192]
     assert "## 33. Staged optional-tag suggestion" in spec_text
     assert "GUI-COUPLED" in spec_text
     with open(os.path.join(REPO, "README.md"), encoding="utf-8") as fh:
         readme = fh.read()
     assert "`%s`" % name in readme
-    assert "**41 new actions**" in readme
+    assert ("**%d new actions**" % EXPECTED.ACTIONS) in readme
     assert "**37 new actions**" not in readme
     with open(os.path.join(REPO, "skills", "anki-bulk-cards", "SKILL.md"),
               encoding="utf-8") as fh:
         skill_text = fh.read()
-    assert "41 Agent Connect actions" in skill_text
+    assert ("%d Agent Connect actions" % EXPECTED.ACTIONS) in skill_text
 
 
 # ===========================================================================
@@ -723,7 +724,7 @@ def test10_served_surface():
     name = "ankihubStageOptionalTagSuggestion"
     info = stubbed_info()
     assert name in info["actions"]
-    assert len(info["actions"]) == 41
+    assert len(info["actions"]) == EXPECTED.ACTIONS
     doc = info["actionDocs"][name]
     assert doc["params"] == "tag, noteIds, dryRun=false, undoLabel=null", doc
     assert doc["summary"] == core.PLUS_ACTION_SUMMARIES[name]

@@ -28,6 +28,7 @@
 #      highlight, not_found / unsupported_format, starts no indexing
 #   8. lockstep: registries, plusInfo docs, config key, recipe, docs
 
+import _suite_expected as EXPECTED
 import base64
 import hashlib
 import importlib
@@ -760,15 +761,16 @@ NEW = ["firstAidStatus", "firstAidPick", "firstAidFind", "firstAidPage"]
 
 
 def test8_lockstep():
-    assert core.PLUS_VERSION == "1.6.0" and core.PLUS_SPEC_REVISION == 21
-    assert len(core.PLUS_ACTIONS) == 41 and len(set(core.PLUS_ACTIONS)) == 41
-    assert core.PLUS_ACTIONS[-5:] == NEW + ["plusInfo"], core.PLUS_ACTIONS[-5:]
+    assert core.PLUS_VERSION == EXPECTED.VERSION and core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS and len(set(core.PLUS_ACTIONS)) == EXPECTED.ACTIONS
+    # revision 23 (SPEC 35) put restartAnki between the First Aid actions and plusInfo
+    assert core.PLUS_ACTIONS[-6:] == NEW + ["restartAnki", "plusInfo"], core.PLUS_ACTIONS[-6:]
     for name in NEW:
         assert core.PLUS_ACTION_SUMMARIES[name].strip(), name
         assert core.PLUS_ACTION_RETURNS[name].strip(), name
     assert set(core.PLUS_ACTION_PRESERVES) >= {"firstAidStatus", "firstAidFind", "firstAidPick"}
     assert "firstAidPage" not in core.PLUS_ACTION_PRESERVES  # read-only, starts nothing
-    assert "41 Agent Connect actions" in core.PLUS_ERROR_PREFIX_NOTE
+    assert ("%d Agent Connect actions" % EXPECTED.ACTIONS) in core.PLUS_ERROR_PREFIX_NOTE
     # config key: core constant, util default, shipped config.json agree
     assert core.FIRST_AID_CONFIG_KEY == "first_aid_pdf"
     assert util_mod.DEFAULT_CONFIG["first_aid_pdf"] == "" == SHIPPED["first_aid_pdf"]
@@ -786,8 +788,8 @@ def test8_lockstep():
         info = Bridge().plusInfo()
     finally:
         util_mod.setting = orig
-    assert info["version"] == "1.6.0" and info["specRevision"] == 21
-    assert info["actions"][-5:] == NEW + ["plusInfo"]
+    assert info["version"] == EXPECTED.VERSION and info["specRevision"] == EXPECTED.SPEC_REVISION
+    assert info["actions"][-6:] == NEW + ["restartAnki", "plusInfo"]
     docs = info["actionDocs"]
     assert docs["firstAidStatus"]["params"] == ""
     assert docs["firstAidPick"]["params"] == ""
@@ -813,10 +815,10 @@ def test8_lockstep():
     readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()
     for name in NEW:
         assert "| `%s` |" % name in readme, name
-    assert "**41 new actions**" in readme
+    assert ("**%d new actions**" % EXPECTED.ACTIONS) in readme
     spec_text = open(os.path.join(REPO, "SPEC.md"), encoding="utf-8").read()
     assert spec_text.startswith("# Agent Connect")
-    assert "Version: 1.6.0 (spec revision 21," in spec_text[:4000]
+    assert "Version: %s (spec revision %d," % (EXPECTED.VERSION, EXPECTED.SPEC_REVISION) in spec_text[:4000]
     assert "## 34. First Aid pages" in spec_text
     for name in NEW + ["first_aid_pdf", "first_aid_index.json", "user_files"]:
         assert name in spec_text, name

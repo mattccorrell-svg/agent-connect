@@ -45,6 +45,7 @@
 # ~/Library/Application Support/Anki2/. A process-wide socket deny-guard
 # makes any network attempt an immediate failure.
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import json
@@ -566,26 +567,26 @@ def test5_preserves_claims_empirical():
 # 6 — lockstep: version/revision constants, SPEC header, action count 37
 # ===========================================================================
 def test6_lockstep():
-    assert core.PLUS_VERSION == "1.6.0", core.PLUS_VERSION
-    assert core.PLUS_SPEC_REVISION == 21, core.PLUS_SPEC_REVISION
+    assert core.PLUS_VERSION == EXPECTED.VERSION, core.PLUS_VERSION
+    assert core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION, core.PLUS_SPEC_REVISION
 
     with open(os.path.join(REPO, "SPEC.md"), encoding="utf-8") as handle:
         header = handle.readline() + handle.read(4096)
-    assert "Version: 1.6.0 (spec revision 21" in header, \
+    assert "Version: %s (spec revision %d" % (EXPECTED.VERSION, EXPECTED.SPEC_REVISION) in header, \
         "SPEC.md header disagrees with core constants"
 
     # 36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion
 
     # 37 -> 41: revision-21 SPEC 34 adds the four First Aid actions
-    assert len(core.PLUS_ACTIONS) == 41, len(core.PLUS_ACTIONS)
-    assert len(set(core.PLUS_ACTIONS)) == 41, "duplicate action names"
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(core.PLUS_ACTIONS)
+    assert len(set(core.PLUS_ACTIONS)) == EXPECTED.ACTIONS, "duplicate action names"
 
     plus = load_plus()
     info = stubbed_info(plus)
-    assert info["version"] == "1.6.0", info["version"]
-    assert info["specRevision"] == 21, info["specRevision"]
+    assert info["version"] == EXPECTED.VERSION, info["version"]
+    assert info["specRevision"] == EXPECTED.SPEC_REVISION, info["specRevision"]
     assert info["actions"] == list(core.PLUS_ACTIONS)
-    assert len(info["actions"]) == 41
+    assert len(info["actions"]) == EXPECTED.ACTIONS
     # every action is documented on the live surface; wrappers all exist
     for name in core.PLUS_ACTIONS:
         entry = info["actionDocs"][name]
