@@ -78,6 +78,8 @@ BACKGROUND_ACTIONS = frozenset((
     'getIntervals', 'getEaseFactors', 'getTags', 'deckNames',
     'modelNames', 'getDecks',
     'notesSlim', 'checkDeckIntegrity', 'filteredDeckReport', 'mediaExists',
+    # doctor (rev 24, SPEC 37): the read-only reports
+    'collectionOverview', 'collectionDoctor', 'leechReport', 'workloadForecast',
 ))
 
 

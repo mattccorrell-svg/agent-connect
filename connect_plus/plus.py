@@ -31,7 +31,7 @@ import anki.errors
 import anki.notes
 import aqt.gui_hooks
 
-from . import core, firstaid, util
+from . import core, firstaid, mechanic, util
 
 
 def _signature_string(method):
@@ -1630,6 +1630,70 @@ class PlusMixin:
         if mw is not None:
             mw.__dict__.pop('can_auto_sync', None)
         pending['helper'].poll()  # reap the helper, which gave up by now
+
+
+    #
+    # Collection doctor (SPEC 37, rev 24): logic in mechanic.py
+    #
+
+    @plus_api()
+    def collectionOverview(self, limit=50):
+        return mechanic.collection_overview(self.collection(), limit=limit)
+
+
+    @plus_api()
+    def collectionDoctor(self, deckName=None, checks=None, sampleLimit=20):
+        return mechanic.collection_doctor(self.collection(), deck_name=deckName,
+                                          checks=checks, sample_limit=sampleLimit)
+
+
+    @plus_api()
+    def findDuplicateNotes(self, fieldName, search='', tagDuplicates=False, limit=100,
+                           dryRun=False, undoLabel=None):
+        return mechanic.find_duplicate_notes(self.collection(), fieldName, search=search,
+                                             tag_duplicates=tagDuplicates, limit=limit,
+                                             dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def leechReport(self, deckName=None, minLapses=None, limit=20):
+        return mechanic.leech_report(self.collection(), deck_name=deckName,
+                                     min_lapses=minLapses, limit=limit)
+
+
+    @plus_api()
+    def checkDatabase(self, dryRun=False):
+        result = mechanic.check_database(self.collection(), dry_run=dryRun)
+        if not dryRun:
+            # what Anki's own Tools > Check Database does afterwards (aqt/dbcheck.py)
+            mw = getattr(util.aqt, 'mw', None)
+            if mw is not None and getattr(mw, 'reset', None) is not None:
+                try:
+                    mw.reset()
+                except Exception:
+                    pass
+        return result
+
+
+    @plus_api()
+    def checkMedia(self, dryRun=False, limit=100):
+        return mechanic.check_media(self.collection(), dry_run=dryRun, limit=limit)
+
+
+    @plus_api()
+    def trashUnusedMedia(self, names=None, dryRun=False, limit=100):
+        return mechanic.trash_unused_media(self.collection(), names=names, dry_run=dryRun,
+                                           limit=limit)
+
+
+    @plus_api()
+    def restoreTrashedMedia(self, dryRun=False, limit=100):
+        return mechanic.restore_trashed_media(self.collection(), dry_run=dryRun, limit=limit)
+
+
+    @plus_api()
+    def workloadForecast(self, days=30, deckName=None):
+        return mechanic.workload_forecast(self.collection(), days=days, deck_name=deckName)
 
 
     # guard_sync=False: pure reflection over module constants and the wrapper

@@ -5,7 +5,7 @@ description: Build, edit, audit, or repair Anki cards at scale through the Agent
 
 # Bulk Anki work via Agent Connect
 
-Agent Connect is a fork of AnkiConnect that makes large Anki jobs fast, atomic, and reviewable. It serves **everything on port 8766** — the 42 Agent Connect actions *and* the full upstream AnkiConnect surface (decks, models, GUI, `findNotes`, `storeMediaFile`), since it is a fork of the whole codebase. (On Matt's machine stock AnkiConnect is disabled; if a stock install is active elsewhere it answers on 8765.) Anki must be open. Protocol:
+Agent Connect is a fork of AnkiConnect that makes large Anki jobs fast, atomic, and reviewable. It serves **everything on port 8766** — the 51 Agent Connect actions *and* the full upstream AnkiConnect surface (decks, models, GUI, `findNotes`, `storeMediaFile`), since it is a fork of the whole codebase. (On Matt's machine stock AnkiConnect is disabled; if a stock install is active elsewhere it answers on 8765.) Anki must be open. Protocol:
 
 ```
 POST http://localhost:8766   {"action": "...", "version": 6, "params": {...}}
@@ -69,3 +69,9 @@ Read `~/Documents/anki-backups/BSOM_card_build_spec.md` and `card_style_spec.md`
 - **`restartAnki` restarts Matt's real Anki — use it only to load add-on changes.** First check he is not mid-review (stock `guiCurrentCard` returns a card while a review is open: then ask him) and that no local-only edits to AnkiHub notes are waiting on a sync, since the reopened profile runs AnkiHub's own startup sync. Then poll `plusInfo` until `instance.pid` changes (`restart and wait` recipe). macOS only.
 - **Errors carry codes.** Branch on `errorCode` and honor `retryable`; do not parse English. Per-item skip reasons inside a successful result are plain text by design and are not errors.
 - **Report what happened, not what was requested.** Every action distinguishes `updated` from `unchanged`, `changed` from `unsuspended`, `total` from `missing`. Pass those distinctions through to the user verbatim — a batch that "succeeded" while skipping 40 notes is not a success.
+
+## Collection checkup (the doctor)
+
+- **Start with `collectionOverview`, then `collectionDoctor`.** Both are read-only and built small (capped samples, true totals). Findings come worst first; each carries `fix` (an action + params, in dry-run form where the action has one) or a `manualHint`. Fix, then re-run the doctor: `healthy: true` means no errors or warnings left.
+- **`checkDatabase` and `checkMedia` change things even when nothing is wrong:** both clear Anki's undo stack. `checkDatabase` backs up first and reports `fullSyncRequired`; `checkMedia` renames badly named files and rewrites those notes. Run their `dryRun` first and tell Matt before the real call.
+- **Unused media goes to the trash, not away:** `trashUnusedMedia` (dry-run first) refuses anything still referenced; `restoreTrashedMedia` undoes it. Edit → Undo does not.
