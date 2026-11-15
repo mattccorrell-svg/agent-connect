@@ -974,17 +974,27 @@ def _backup_files(folder):
             if e.is_file() and e.name.endswith('.colpkg')}
 
 
-def check_database(col, dry_run=False, sample_limit=20):
+def check_database(col, dry_run=False, sample_limit=20, accept_full_sync=False):
     _bool(dry_run, 'dryRun')
+    _bool(accept_full_sync, 'acceptFullSync')
     ls, scm = col.db.first('select ls, scm from col')
+    predicted = collection_doctor(col, checks=['databaseIntegrity', 'brokenClozes'],
+                                  sample_limit=sample_limit)['findings']
+    predicted = [f for f in predicted if f['check'] == 'databaseIntegrity'
+                 or f['kind'] == 'missingClozeCards']
+    full_sync_likely = any(f['kind'] in FULL_SYNC_KINDS for f in predicted)
     if dry_run:
-        predicted = collection_doctor(col, checks=['databaseIntegrity', 'brokenClozes'],
-                                      sample_limit=sample_limit)['findings']
-        predicted = [f for f in predicted if f['check'] == 'databaseIntegrity'
-                     or f['kind'] == 'missingClozeCards']
         return {'dryRun': True, 'wouldBackup': True, 'predicted': predicted,
-                'fullSyncLikely': any(f['kind'] in FULL_SYNC_KINDS for f in predicted),
+                'fullSyncLikely': full_sync_likely,
                 'fullSyncRequiredNow': bool(scm > ls), 'undoEntry': None}
+    if full_sync_likely and not accept_full_sync:
+        # same contract as changeNoteType: a forced one-way full sync needs
+        # the user's explicit yes (rev 24 review)
+        raise PlusError('validation_error', 'Check Database would repair problems that force '
+                        'the next AnkiWeb sync to be a one-way FULL sync (the whole collection '
+                        'is uploaded or downloaded, overwriting the other side). Nothing '
+                        'changed. Run dryRun=true to see them; pass acceptFullSync=true once '
+                        'the user agrees')
     started = time.time()
     folder = os.path.join(os.path.dirname(col.path), 'backups')
     before = _backup_files(folder)
@@ -992,18 +1002,22 @@ def check_database(col, dry_run=False, sample_limit=20):
     # and we refuse to run the check at all without a backup to roll back to
     created = core.create_backup(col, force=True)['created']
     after = _backup_files(folder)
-    fresh = sorted(set(after) - set(before), key=lambda n: after[n])
-    pool = fresh or sorted(after, key=lambda n: after[n])
-    if not pool:
-        raise PlusError('validation_error', 'no backup could be taken, so Check Database was '
-                        'not run')
-    backup_path = os.path.join(folder, pool[-1])
+    # only a backup made by THIS call counts (a same-second name collision
+    # shows up as an existing name with a fresh mtime); an older .colpkg is
+    # no rollback point for the state about to be repaired (rev 24 review)
+    fresh = sorted((n for n in after
+                    if n not in before or after[n] > before[n] or after[n] >= started - 1),
+                   key=lambda n: after[n])
+    if not (created and fresh):
+        raise PlusError('validation_error', 'no fresh backup could be taken, so Check '
+                        'Database was not run (nothing changed)')
+    backup_path = os.path.join(folder, fresh[-1])
     problems, ok = col.fix_integrity()
     rebuilt = col.tr.database_check_rebuilt()
     lines = [line for line in problems.split('\n') if line.strip() and line != rebuilt]
     ls2, scm2 = col.db.first('select ls, scm from col')
     return {'ok': bool(ok), 'problems': lines, 'backupPath': backup_path,
-            'backupCreated': bool(created and fresh),
+            'backupCreated': True,
             'schemaChanged': scm2 != scm, 'fullSyncRequired': bool(scm2 > ls2),
             'undoEntry': None, 'elapsedMs': int((time.time() - started) * 1000)}
 

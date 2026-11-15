@@ -1989,7 +1989,7 @@ Params `deckName`, `minLapses` (1–10000; overrides the per-preset threshold), 
 
 ### 37.5 `checkDatabase`
 
-`dryRun=false`. Real run = Anki's Tools → Check Database (`col.fix_integrity()`), preceded by `create_backup(force=True)` into the profile's `backups/` (Anki's own `aqt/dbcheck.py` also backs up first); no backup file → `[validation_error]`, check not run. Then `mw.reset()` like the GUI. Probe-verified on 26.9.4 (scm before/after):
+`dryRun=false`, `acceptFullSync=false`. Real run = Anki's Tools → Check Database (`col.fix_integrity()`), preceded by `create_backup(force=True)` into the profile's `backups/` (Anki's own `aqt/dbcheck.py` also backs up first); unless THIS call produced a fresh backup file → `[validation_error]`, check not run (an older `.colpkg` is no rollback point). When the read-only prediction finds a problem whose repair forces a full sync (`fullSyncLikely`), a real run without `acceptFullSync=true` → `[validation_error]` before anything is written or backed up — the same contract as `changeNoteType`. Then `mw.reset()` like the GUI. Probe-verified on 26.9.4 (scm before/after):
 
 - A clean run changes NO schema (no full sync), but bumps `mod` and CLEARS the undo stack.
 - Fixes that DO mark the schema changed (next sync is FULL): cards with no note, cards with a missing template, wrong field count, invalid card properties (bad odid), missing note type. Fixes that do not: missing deck, new-card position ≥ 1,000,000, regenerated cloze cards.
@@ -2003,7 +2003,7 @@ Dry run: the `databaseIntegrity` findings plus `missingClozeCards`, `fullSyncLik
 
 ### 37.7 `trashUnusedMedia`, `restoreTrashedMedia`
 
-`trashUnusedMedia`: `names=null` (all unused) or a list of bare names; `dryRun`, `limit=100`. Unused = §20's orphan rule (no field or template reference; `_`-prefixed and dotfiles never). Any requested name still in use → whole call `[validation_error]`, nothing moved; path-like names `[invalid_param]`; absent names → `skipped`. Moves via `col.media.trash_files` (500 per call) into `<profile>/media.trash`; `trashed` is post-checked on disk. NOT on Anki's undo stack (probe: undo status unchanged) — no `undoLabel` param for that reason. The next media sync deletes them from AnkiWeb, as Check Media's Delete Unused does.
+`trashUnusedMedia`: `names=null` (all unused) or a list of bare names; `dryRun`, `limit=100`. Unused = §20's orphan rule (no field or template reference; `_`-prefixed and dotfiles never), then a safety net (revision 24 review): a name that occurs ANYWHERE in note fields, templates or CSS after URL-unquoting, HTML-unescaping, NFC and casefolding — as a whole filename token, or as a substring when it holds spaces or brackets — counts as used. This catches what the strict pass misses and Anki's own media check counts as used (`a&amp;b.png`, `case.png` for `Case.PNG`, `<video>`, `data-src`, tags split across lines, `url(...)` in CSS). It errs toward "used": a stray file can be left behind, a card can't lose its image. The same rule feeds `checkDeckIntegrity`'s orphan list and the doctor's `unusedMedia`. Any requested name still in use → whole call `[validation_error]`, nothing moved; path-like names `[invalid_param]`; absent names → `skipped`. Moves via `col.media.trash_files` (500 per call) into `<profile>/media.trash`; `trashed` is post-checked on disk. NOT on Anki's undo stack (probe: undo status unchanged) — no `undoLabel` param for that reason. The next media sync deletes them from AnkiWeb, as Check Media's Delete Unused does.
 
 `restoreTrashedMedia`: `dryRun`, `limit`. `col.media.restore_trash()` = Check Media → Restore Deleted. A name already taken by a different file is restored as `name-<sha1>.ext` (`renamedOnConflict`); an identical copy is dropped (`alreadyPresent`). Not undoable either.
 
@@ -2044,7 +2044,7 @@ Side effects Anki's Save also has (probe-verified): with FSRS on, changing `fsrs
 |---|---|---|
 | `deckNames` \| `deckIds` | — | exactly one, non-empty |
 | `presetId` \| `presetName` | — | |
-| `includeSubdecks` | `false` | also every regular subdeck (the options screen's Save to All Subdecks: `APPLY_TO_CHILDREN`) |
+| `includeSubdecks` | `false` | also every regular subdeck. Done as one normal Save per changed deck (one undo entry), NOT `APPLY_TO_CHILDREN`: Anki's Save to All Subdecks also wipes each subdeck's own new/review/today-only limits, and this keeps them |
 | `dryRun`, `undoLabel` | | |
 
 Filtered decks (named, or matched by id) → `[validation_error]` (they have no preset; filtered subdecks are skipped silently). One Save per requested deck, merged into one undo entry; `allLanded` post-checks every assignment. Decks already on the preset are listed in `alreadyUsing`; all-already is a no-op. As in Anki, moving a deck to a preset with a different new-card insertion order re-positions its new cards.

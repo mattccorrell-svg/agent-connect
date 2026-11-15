@@ -1729,8 +1729,9 @@ class PlusMixin:
 
 
     @plus_api()
-    def checkDatabase(self, dryRun=False):
-        result = mechanic.check_database(self.collection(), dry_run=dryRun)
+    def checkDatabase(self, dryRun=False, acceptFullSync=False):
+        result = mechanic.check_database(self.collection(), dry_run=dryRun,
+                                         accept_full_sync=acceptFullSync)
         if not dryRun:
             # what Anki's own Tools > Check Database does afterwards (aqt/dbcheck.py)
             mw = getattr(util.aqt, 'mw', None)
@@ -1988,7 +1989,15 @@ class PlusMixin:
                  'ignoreRevlogsBeforeMs': p['ignoreRevlogsBeforeMs']}
                 for p in plan['presets']], 'apply': apply, 'undoEntry': None}
 
+        started_path = self.collection().path
+
         def finish(results):
+            # the job outlives the request: if the profile was switched while
+            # it ran, these results belong to another collection (rev 24 review)
+            if self.collection().path != started_path:
+                raise core.PlusError('validation_error', 'the open profile changed while the '
+                                     'optimizer ran; nothing was applied - run fsrsOptimize '
+                                     'again in the profile you want')
             syncing = getattr(self, '_plusSyncJobState', None)
             if apply and syncing is not None and syncing.get('state') == 'syncing':
                 raise core.PlusError('sync_in_progress', 'a sync started while the optimizer '

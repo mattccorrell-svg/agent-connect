@@ -104,8 +104,12 @@ def _is_int(value):
 
 
 def _is_num(value):
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value))
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float (rev 24 review)
+        return False
 
 
 def _r(value, places=4):
@@ -247,7 +251,7 @@ def _validate_set(set_values):
         elif kind == 'bool':
             _check_bool(value, name)
         elif kind == 'enum':
-            if value not in arg:
+            if not isinstance(value, str) or value not in arg:
                 raise _bad(name, 'one of {} required'.format(', '.join(arg)))
         elif kind == 'steps':
             if not isinstance(value, list) or len(value) > STEPS_MAX or not all(
@@ -256,10 +260,12 @@ def _validate_set(set_values):
                                  '<= {}) required'.format(STEPS_MAX, STEP_MAX_MINUTES))
             value = [float(step) for step in value]
         elif kind == 'params':
+            # FSRS parameters are all non-negative and none exceeds 100 (initial
+            # stability's ceiling); Anki clamps each further on use
             if not isinstance(value, list) or len(value) not in (0, FSRS_PARAM_COUNT) \
-                    or not all(_is_num(p) for p in value):
-                raise _bad(name, '[] (clear: FSRS uses its defaults) or {} finite numbers '
-                                 'required'.format(FSRS_PARAM_COUNT))
+                    or not all(_is_num(p) and 0 <= p <= 100 for p in value):
+                raise _bad(name, '[] (clear: FSRS uses its defaults) or {} numbers, each '
+                                 '0-100, required'.format(FSRS_PARAM_COUNT))
             value = [float(p) for p in value]
         clean[key] = value
     return clean
@@ -445,11 +451,12 @@ def assign_deck_preset(col, deck_names=None, deck_ids=None, preset_id=None,
     if not changes:
         base.update({'assigned': [], 'alreadyUsing': unchanged, 'undoEntry': None})
         return base
-    # one Save per requested deck (APPLY_TO_CHILDREN does the subtree, exactly
-    # as the options screen's "Save to All Subdecks"), merged into ONE entry
-    mode = (deck_config_pb2.UPDATE_DECK_CONFIGS_MODE_APPLY_TO_CHILDREN if include_subdecks
-            else deck_config_pb2.UPDATE_DECK_CONFIGS_MODE_NORMAL)
-    pending = [d for d in targets if include_subdecks or conf_map[d] != config.id]
+    # one NORMAL Save per deck that changes, merged into ONE undo entry. Not
+    # APPLY_TO_CHILDREN: Anki's "Save to All Subdecks" also wipes every
+    # subdeck's own limits (new/review/today-only overrides), and a per-deck
+    # Save passes each deck's own limits straight back (rev 24 review)
+    mode = deck_config_pb2.UPDATE_DECK_CONFIGS_MODE_NORMAL
+    pending = [c['deckId'] for c in changes]
     _in_undo(col, undo_name, 'assignDeckPreset',
              [(lambda did=did: _save_configs(col, [resolve_preset(col, preset_id=config.id)],
                                              target_did=did, mode=mode)) for did in pending])

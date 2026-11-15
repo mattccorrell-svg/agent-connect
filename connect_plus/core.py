@@ -26,10 +26,12 @@ this module never imports aqt so it stays headless-testable.
 import base64
 import binascii
 import datetime
+import html
 import json
 import os
 import re
 import unicodedata
+import urllib.parse
 
 import anki.collection
 import anki.consts
@@ -236,7 +238,7 @@ PLUS_ACTION_SUMMARIES = {
     "collectionDoctor": "Read-only health report of the whole collection (or one deck's subtree): findings [{check, kind, severity error|warn|info, count, summary, sampleIds (capped at sampleLimit), fix: {action, params}, manualHint}]. Checks: databaseIntegrity, missingMedia, brokenClozes, emptyCards, duplicateNotes, emptyFirstField, largeFields, leeches, deckPresets, overdue, filteredDecks, emptyDecks, noteTypes, unusedTags, unusedMedia, largeMedia; pass checks=[...] for a subset. A clean collection returns no findings.",
     "findDuplicateNotes": "Anki's Browse > Notes > Find Duplicates as data: groups of notes sharing the same (HTML-stripped) value in fieldName, optionally within a search. tagDuplicates=true adds the GUI's own 'duplicate' tag to every listed note as one undoable batch (dryRun previews).",
     "leechReport": "Read-only list of leech cards (Anki's 'leech' tag, or lapses at the home preset's leech threshold; minLapses overrides) with lapses, ease or FSRS difficulty, last review and short stripped fields, for rewriting. Most-lapsed first.",
-    "checkDatabase": "Anki's own Tools > Check Database, after taking a backup (refuses to run without one). Reports Anki's problem lines, the backup path, and whether the next sync must be a FULL sync. Not undoable (Anki clears the undo stack): the backup is the way back. dryRun runs only the read-only checks that predict it.",
+    "checkDatabase": "Anki's own Tools > Check Database, after taking a fresh backup (refuses to run without one). If the read-only prediction finds a repair that forces a full sync, a real run needs acceptFullSync=true. Reports Anki's problem lines, the backup path, and whether the next sync must be a FULL sync. Not undoable (Anki clears the undo stack): the backup is the way back. dryRun runs only the read-only checks that predict it.",
     "checkMedia": "Anki's own Tools > Check Media: missing and unused files (capped lists + counts). The real check MUTATES: it renames files with invalid names and turns pasted base64 (data:) images into media files, rewriting the notes involved, and clears the undo stack; renamed/notesModified report exactly that. dryRun=true is a read-only scan that predicts it.",
     "trashUnusedMedia": "Move unused media files (all, or the names given) into Anki's media trash, where Check Media > Restore Deleted (restoreTrashedMedia) brings them back. Refuses the whole call if any name is still referenced. Not on Anki's undo stack. dryRun lists exactly what would move, with bytes.",
     "restoreTrashedMedia": "Check Media > Restore Deleted: move every file in Anki's media trash back into the media folder (a name taken by a different file is restored under a hashed name, reported in renamedOnConflict). dryRun lists the trash.",
@@ -244,7 +246,7 @@ PLUS_ACTION_SUMMARIES = {
     # --- tuning (rev 24) ---
     "deckPresetReport": "Read-only: every deck options preset with the settings updateDeckPreset can change (new/day, reviews/day, learning/relearning steps, max interval, desired retention, bury, gather/sort/review order, leech, graduating intervals), FSRS params present (count + version; includeParams=true lists them), and the decks using it (count + first 20 names). fsrsEnabled is collection-level.",
     "updateDeckPreset": "Change settings of ONE preset (presetId or presetName) through the deck options Save path (update_deck_configs): validated set {camelCase keys}, unknown keys and out-of-range values refused with the supported list, old->new diff, dryRun, one undo entry. Unlike upstream saveDeckConfig it never wipes Anki's undo history. No-op sets write nothing.",
-    "assignDeckPreset": "Point decks (deckNames or deckIds; includeSubdecks=true also their regular subdecks, like Save to All Subdecks) at a preset, one undo entry, dryRun lists what would move. Filtered decks are refused (they have no preset). Uses the options screen's own Save, so (as in Anki) new cards are re-positioned when the preset's new-card insertion order differs.",
+    "assignDeckPreset": "Point decks (deckNames or deckIds; includeSubdecks=true also their regular subdecks; unlike Anki's Save to All Subdecks, every deck keeps its own new/review limits) at a preset, one undo entry, dryRun lists what would move. Filtered decks are refused (they have no preset). Uses the options screen's own Save, so (as in Anki) new cards are re-positioned when the preset's new-card insertion order differs.",
     "createDeckPreset": "Add a preset from Anki's defaults or cloneFrom (preset id or name), one undo entry, dryRun. Refuses a name already taken (case-insensitive) instead of creating a second preset with the same name; upstream cloneDeckConfigId does neither check and wipes the undo history. No deck is assigned.",
     "fsrsOptimize": "Anki's own FSRS optimizer (Options > Optimize: same search, ignore-before date, relearning-step count) for one preset or all=true, run as a background job: returns {jobId}; poll fsrsJobStatus. Result per preset: reviewCount, currentParams, newParams, evaluation (log loss + RMSE, current vs new) and decision apply|keep_current|insufficient_reviews. Writes only with apply=true, only params that evaluate better (force=true overrides), as one undo entry. dryRun=true returns the plan without running. One preset with too little history ends the job with error code insufficient_reviews.",
     "fsrsSimulate": "Anki's own FSRS workload simulator (the deck options simulator) for one preset at one or more desiredRetention values (default: the preset's own), run as a background job: returns {jobId}; poll fsrsJobStatus. Per retention: total/avg/peak reviews, minutes, new cards, last-30-day averages, memorized at end; series='weekly'|'daily' adds per-period arrays. Optional newCardsPerDay/reviewsPerDay/additionalNewCards what-ifs. Changes no settings or schedules, but like Anki's own simulator it stores computed FSRS memory states on the simulated cards (see preserves).",
@@ -3705,9 +3707,53 @@ def _unused_media_names(col, mediaFiles):
     # leading-underscore files are static-use by Anki convention (never
     # reported unused by Anki's own media check); dotfiles are junk like
     # .DS_Store, not media
-    return sorted(
-        fname for fname in mediaFiles - referenced
-        if not fname.startswith('_') and not fname.startswith('.'))
+    candidates = [fname for fname in mediaFiles - referenced
+                  if not fname.startswith('_') and not fname.startswith('.')]
+    # Safety net (rev 24 review): the strict regex pass above misses
+    # references Anki's own media check counts as used (HTML-escaped names,
+    # case differences on a case-insensitive disk, <video>/data-src, tags
+    # split across lines). A name that appears ANYWHERE in note fields,
+    # templates or CSS, loosely matched, is treated as used: erring toward
+    # "used" can only leave a stray file behind, never break a card.
+    mentioned = _loosely_mentioned(col, candidates)
+    return sorted(fname for fname in candidates if fname not in mentioned)
+
+
+# a filename-shaped token: no quote/bracket/space/separator chars, ending in
+# a dotted extension (the split also drops path prefixes such as a/b/x.png)
+_LOOSE_TOKEN = re.compile(
+    r'[^\s"\'<>=()\[\]:,;\x1f/\\]+\.[^\W_]{1,8}(?![^\W_])')
+
+
+def _loose(text):
+    return unicodedata.normalize(
+        'NFC', html.unescape(urllib.parse.unquote(text))).casefold()
+
+
+def _loosely_mentioned(col, candidates):
+    """Subset of `candidates` whose loosely-normalized name (URL-unquoted,
+    HTML-unescaped, NFC, casefolded) occurs in any note field, template or
+    CSS: as a whole filename token, or as a plain substring when the name
+    has characters the token pattern can't carry (spaces, brackets)."""
+    if not candidates:
+        return set()
+    chunks = [flds for (flds,) in col.db.execute('select flds from notes')]
+    for model in col.models.all():
+        chunks.append(model.get('css') or '')
+        for tmpl in model.get('tmpls') or []:
+            chunks.append(tmpl.get('qfmt') or '')
+            chunks.append(tmpl.get('afmt') or '')
+    text = _loose('\x1f'.join(chunks))
+    tokens = set(_LOOSE_TOKEN.findall(text))
+    hit = set()
+    for name in candidates:
+        key = _loose(name)
+        if _LOOSE_TOKEN.fullmatch(key):
+            if key in tokens:
+                hit.add(name)
+        elif key in text:
+            hit.add(name)
+    return hit
 
 
 def check_deck_integrity(col, deck_name, include_orphan_media=False,

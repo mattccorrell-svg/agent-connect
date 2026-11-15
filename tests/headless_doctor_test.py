@@ -486,7 +486,19 @@ def test7_check_database():
     assert dry["fullSyncLikely"] is True and dry["wouldBackup"] is True
     col.db.execute("update col set ls = ?", col.db.scalar("select max(scm, mod) from col") + 1)
     assert mech.check_database(col, dry_run=True)["fullSyncRequiredNow"] is False
-    result = mech.check_database(col)
+    # a predicted full sync needs the user's explicit yes (rev 24 review);
+    # the refusal writes nothing and takes no backup
+    backups = os.path.join(os.path.dirname(col.path), "backups")
+    n_backups = len(os.listdir(backups)) if os.path.isdir(backups) else 0
+    pre = fingerprint(col)
+    try:
+        mech.check_database(col)
+        raise AssertionError("expected a full-sync refusal")
+    except core.PlusError as err:
+        assert str(err).startswith("[validation_error] ") and "acceptFullSync" in str(err)
+    assert fingerprint(col) == pre
+    assert (len(os.listdir(backups)) if os.path.isdir(backups) else 0) == n_backups
+    result = mech.check_database(col, accept_full_sync=True)
     assert os.path.isfile(result["backupPath"]) and result["backupCreated"] is True
     assert result["ok"] is False and len(result["problems"]) >= 5, result
     assert result["schemaChanged"] is True and result["fullSyncRequired"] is True
