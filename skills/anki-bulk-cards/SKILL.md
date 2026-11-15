@@ -5,7 +5,7 @@ description: Build, edit, audit, or repair Anki cards at scale through the Agent
 
 # Bulk Anki work via Agent Connect
 
-Agent Connect is a fork of AnkiConnect that makes large Anki jobs fast, atomic, and reviewable. It serves **everything on port 8766** — the 42 Agent Connect actions *and* the full upstream AnkiConnect surface (decks, models, GUI, `findNotes`, `storeMediaFile`), since it is a fork of the whole codebase. (On Matt's machine stock AnkiConnect is disabled; if a stock install is active elsewhere it answers on 8765.) Anki must be open. Protocol:
+Agent Connect is a fork of AnkiConnect that makes large Anki jobs fast, atomic, and reviewable. It serves **everything on port 8766** — the 51 Agent Connect actions *and* the full upstream AnkiConnect surface (decks, models, GUI, `findNotes`, `storeMediaFile`), since it is a fork of the whole codebase. (On Matt's machine stock AnkiConnect is disabled; if a stock install is active elsewhere it answers on 8765.) Anki must be open. Protocol:
 
 ```
 POST http://localhost:8766   {"action": "...", "version": 6, "params": {...}}
@@ -72,3 +72,10 @@ Read `~/Documents/anki-backups/BSOM_card_build_spec.md` and `card_style_spec.md`
 - **`restartAnki` restarts Matt's real Anki — use it only to load add-on changes.** First check he is not mid-review (stock `guiCurrentCard` returns a card while a review is open: then ask him) and that no local-only edits to AnkiHub notes are waiting on a sync, since the reopened profile runs AnkiHub's own startup sync. Then poll `plusInfo` until `instance.pid` changes (`restart and wait` recipe). macOS only.
 - **Errors carry codes.** Branch on `errorCode` and honor `retryable`; do not parse English. Per-item skip reasons inside a successful result are plain text by design and are not errors.
 - **Report what happened, not what was requested.** Every action distinguishes `updated` from `unchanged`, `changed` from `unsuspended`, `total` from `missing`. Pass those distinctions through to the user verbatim — a batch that "succeeded" while skipping 40 notes is not a success.
+
+## Tuning presets, FSRS, and note types (SPEC 38)
+
+- **Never change a preset, assign decks, apply FSRS params, or change a note type without the user's explicit go.** Show the dry run first.
+- Workload questions: `deckPresetReport` → `fsrsSimulate` at a few retentions → poll `fsrsJobStatus` → show average reviews and minutes per day per retention → `updateDeckPreset {set: {desiredRetention}}` only on the user's word.
+- `fsrsOptimize` is a job too; it reports before/after log loss and applies only with `apply: true` and only better params.
+- `changeNoteType` **forces a full sync** on the next AnkiWeb sync (schema change) and can delete field content and cards: dry run, read the `DATA LOSS` warnings to the user, then pass `acceptFullSync: true`. Never touch AnkiHub-managed note types (`ankihub_id` field) unless the user insists.
