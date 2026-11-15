@@ -23,6 +23,7 @@
 #
 # Uses a FRESH scratch collection; never touches ~/Library/Application Support/Anki2/.
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import json
@@ -127,6 +128,23 @@ SIDE_EFFECTFUL = {
     "ankihubSuggestNoteUpdate", "ankihubSuggestNewNote",
     # revision-20 SPEC 33: writes the staged notes' tag lists locally
     "ankihubStageOptionalTagSuggestion",
+    # revision-21 SPEC 34: write the First Aid index (and, for the pick,
+    # the config key); firstAidPage is read-only and has no entry
+    "firstAidStatus", "firstAidPick", "firstAidFind",
+    # revision-23 SPEC 35: quits and reopens Anki
+    "restartAnki",
+    # revision-24 SPEC 36: every test-bench action carries a preserves line,
+    # the read-only ones included (SPEC 36 intro)
+    "guiScreenshot", "guiWindows", "guiWebEval", "guiMenuAction", "guiDialogAction",
+    "addonList", "addonErrors", "addonConfig", "addonSetEnabled", "agentLog",
+    # doctor (rev 24, SPEC 37): tags, Check Database, Check Media, media trash
+    "findDuplicateNotes", "checkDatabase", "checkMedia", "trashUnusedMedia",
+    "restoreTrashedMedia",
+    # --- tuning (rev 24): SPEC 38 preset/note-type writes (fsrsOptimize writes with apply=true)
+    "updateDeckPreset", "assignDeckPreset", "createDeckPreset", "fsrsOptimize",
+    "changeNoteType",
+    # fsrsSimulate: anki's simulator stores computed memory states on cards
+    "fsrsSimulate",
 }
 
 
@@ -178,8 +196,8 @@ def test1_stale_default_sweep():
         assert token in spec_text, token
 
     # version/revision moved (revision-20 minor bump: new capability)
-    assert core.PLUS_VERSION == "1.5.0", core.PLUS_VERSION
-    assert core.PLUS_SPEC_REVISION == 20, core.PLUS_SPEC_REVISION
+    assert core.PLUS_VERSION == EXPECTED.VERSION, core.PLUS_VERSION
+    assert core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION, core.PLUS_SPEC_REVISION
 
     # README + config.md name the new surfaces
     readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()
@@ -434,7 +452,8 @@ def test6_effective_config():
     def entry_shape(info):
         eff = info["effectiveConfig"]
         assert set(eff) == {core.CONFIG_SUSPEND_NEW_CARDS,
-                            core.CONFIG_PRESERVE_SUSPENDED}, sorted(eff)
+                            core.CONFIG_PRESERVE_SUSPENDED,
+                            "devTools", "agentLog"}, sorted(eff)  # rev 24
         for row in eff.values():
             assert set(row) == {"value", "source"}, row
             assert isinstance(row["value"], bool), row

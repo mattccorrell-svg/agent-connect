@@ -16,6 +16,7 @@
 # NEVER under ~/Library. The add-on directory is read from, never written to
 # (sys.dont_write_bytecode keeps __pycache__ writes out of ~/Library).
 
+import _suite_expected as EXPECTED
 import ast
 import importlib
 import importlib.util
@@ -529,8 +530,8 @@ def test5_wrapper_static_checks():
     #           getEmptyCards, deleteEmptyCards
     #         + revision-19 SPEC 32: createFilteredDeck, rebuildFilteredDeck
     #         + revision-20 SPEC 33: ankihubStageOptionalTagSuggestion)
-    assert len(core.PLUS_ACTIONS) == 37, core.PLUS_ACTIONS
-    assert len(set(core.PLUS_ACTIONS)) == 37, "duplicate action names"
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, core.PLUS_ACTIONS
+    assert len(set(core.PLUS_ACTIONS)) == EXPECTED.ACTIONS, "duplicate action names"
     assert set(api_methods) == set(core.PLUS_ACTIONS), (
         "PLUS_ACTIONS vs @util.api methods mismatch: only-in-actions=%s "
         "only-in-mixin=%s" % (sorted(set(core.PLUS_ACTIONS) - set(api_methods)),

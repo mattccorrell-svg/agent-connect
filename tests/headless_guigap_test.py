@@ -38,6 +38,7 @@
 # FRESH scratch collections; never touches ~/Library/Application Support/Anki2/.
 # ZERO NETWORK by construction AND enforcement (socket deny-guard below).
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import os
@@ -843,15 +844,15 @@ def test11_plusinfo_and_doc_lockstep():
     # optional-tag action), and
     # SPEC.md's own revision entries say 27 -> 30 -> 34 -> 36 -> 37. Lock the internally
     # consistent truth; the briefing's number is reported as stale.
-    assert len(core.PLUS_ACTIONS) == 37, len(core.PLUS_ACTIONS)
-    assert len(set(core.PLUS_ACTIONS)) == 37, "duplicate action names"
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(core.PLUS_ACTIONS)
+    assert len(set(core.PLUS_ACTIONS)) == EXPECTED.ACTIONS, "duplicate action names"
     for name in NEW_ACTIONS:
         assert name in core.PLUS_ACTIONS, name
     assert set(core.PLUS_ACTION_SUMMARIES) == set(core.PLUS_ACTIONS)
     assert set(core.PLUS_ACTION_RETURNS) == set(core.PLUS_ACTIONS)
-    assert core.PLUS_VERSION == "1.5.0", core.PLUS_VERSION
-    assert core.PLUS_SPEC_REVISION == 20, core.PLUS_SPEC_REVISION
-    assert "%d Plus actions" % len(core.PLUS_ACTIONS) in core.PLUS_ERROR_PREFIX_NOTE
+    assert core.PLUS_VERSION == EXPECTED.VERSION, core.PLUS_VERSION
+    assert core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION, core.PLUS_SPEC_REVISION
+    assert "%d Agent Connect actions" % len(core.PLUS_ACTIONS) in core.PLUS_ERROR_PREFIX_NOTE
 
     # ---- SPEC.md header lockstep
     with open(os.path.join(REPO, "SPEC.md"), encoding="utf-8") as fh:
@@ -861,7 +862,7 @@ def test11_plusinfo_and_doc_lockstep():
     want = "Version: %s (spec revision %d," % (core.PLUS_VERSION,
                                                core.PLUS_SPEC_REVISION)
     assert want in spec_head, "SPEC.md header does not carry %r" % want
-    assert "**37**" in spec_head, "SPEC.md header lost the 37-action count"
+    assert ("**%d**" % EXPECTED.ACTIONS) in spec_head, "SPEC.md header lost the action count"
 
     # ---- README lockstep: every new action has a table row; the export
     # escape hatch is documented
@@ -888,10 +889,10 @@ def test11_plusinfo_and_doc_lockstep():
     finally:
         util_mod.setting = orig_setting
 
-    assert info["version"] == core.PLUS_VERSION == "1.5.0", info["version"]
-    assert info["specRevision"] == core.PLUS_SPEC_REVISION == 20
+    assert info["version"] == core.PLUS_VERSION == EXPECTED.VERSION, info["version"]
+    assert info["specRevision"] == core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION
     assert info["actions"] == list(core.PLUS_ACTIONS)
-    assert len(info["actions"]) == 37
+    assert len(info["actions"]) == EXPECTED.ACTIONS
 
     # every action documented, returns non-empty, params never hidden
     for name in core.PLUS_ACTIONS:

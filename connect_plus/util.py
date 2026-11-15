@@ -79,6 +79,8 @@ DEFAULT_CONFIG = {
     'webCorsOriginList': ['http://localhost'],
     'ignoreOriginList': [],
     'webTimeout': 10000,
+    # SPEC 3.1 (revision 22): read-only requests run on Anki's collection worker
+    'webBackgroundReads': True,
     # SPEC 27 suspension control (revision 16 split): preserveSuspendedOnReschedule
     # ships True (protects against Anki's silent resurrection of suspended cards);
     # suspendNewCards ships False (stock-compatible; opt in for the suspended-draft
@@ -88,6 +90,13 @@ DEFAULT_CONFIG = {
     # imported from core so this upstream module keeps its import graph.
     'preserveSuspendedOnReschedule': True,
     'suspendNewCards': False,
+    # SPEC 34 (revision 21): the user's own First Aid PDF, set by firstAidPick's
+    # file dialog ('' = none chosen). UBridge's key name, kept on purpose.
+    'first_aid_pdf': '',
+    # SPEC 36 (revision 24): the add-on test bench. devTools ships OFF (it lets
+    # anything that reaches the port drive the UI); agentLog ships ON.
+    'devTools': False,
+    'agentLog': True,
 }
 
 def setting(key):

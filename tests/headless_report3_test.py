@@ -13,6 +13,7 @@
 # Support/Anki2/. ZERO NETWORK by construction AND by enforcement (socket
 # deny-guard installed before anki loads; the suite fails on any attempt).
 
+import _suite_expected as EXPECTED
 import ast
 import importlib
 import importlib.util
@@ -32,6 +33,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE_PATH = os.path.join(REPO, "connect_plus", "core.py")
 PLUS_PATH = os.path.join(REPO, "connect_plus", "plus.py")
 INIT_PATH = os.path.join(REPO, "connect_plus", "__init__.py")
+DEVTOOLS_PATH = os.path.join(REPO, "connect_plus", "devtools.py")  # rev 24, SPEC 36
 
 _PREFERRED_SCRATCH = os.path.join(tempfile.gettempdir(), "ancp_r3_v2")
 
@@ -1249,7 +1251,7 @@ def _raisable_codes():
     """
     codes = set()
     dynamic = []
-    for path in (CORE_PATH, PLUS_PATH, INIT_PATH):
+    for path in (CORE_PATH, PLUS_PATH, INIT_PATH, DEVTOOLS_PATH):
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read(), path)
         for node in ast.walk(tree):
@@ -1277,12 +1279,12 @@ def test_ask1_plus_info_surface():
 
     # --- 37 actions (36 -> 37: revision-20 SPEC 33 adds
     # ankihubStageOptionalTagSuggestion), each with a NON-EMPTY 'returns'
-    assert len(pkg_core.PLUS_ACTIONS) == 37, len(pkg_core.PLUS_ACTIONS)
-    assert len(set(pkg_core.PLUS_ACTIONS)) == 37, "duplicate action name"
+    assert len(pkg_core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(pkg_core.PLUS_ACTIONS)
+    assert len(set(pkg_core.PLUS_ACTIONS)) == EXPECTED.ACTIONS, "duplicate action name"
     assert info["actions"] == list(pkg_core.PLUS_ACTIONS)
     assert set(info["actionDocs"]) == set(pkg_core.PLUS_ACTIONS), \
         sorted(set(info["actionDocs"]) ^ set(pkg_core.PLUS_ACTIONS))
-    assert len(info["actionDocs"]) == 37
+    assert len(info["actionDocs"]) == EXPECTED.ACTIONS
     for name in pkg_core.PLUS_ACTIONS:
         entry = info["actionDocs"][name]
         # revision 18: side-effectful actions carry a fourth key, 'preserves'

@@ -1,0 +1,10 @@
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0A1A31;--panel:#0F2443;--line:#1E3A63;--blue:#4D94FF;--blue2:#2563EB;--text:#F3F6FB;--muted:#9FB6D6}
+html,body{width:1310px;background:radial-gradient(1200px 600px at 85% -10%,#13315C 0%,var(--bg) 60%);color:var(--text);font-family:Futura,"Avenir Next",sans-serif}
+.blue{color:var(--blue)}
+.wrap{padding:56px 64px}
+.mark{display:inline-flex;align-items:center;gap:18px}
+.logo{width:64px;height:64px;border-radius:16px;background:linear-gradient(135deg,#2563EB,#4D94FF);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 24px rgba(37,99,235,.35)}
+.word{font-size:36px;font-weight:500;letter-spacing:.5px}
+.pill{display:inline-block;border:2px solid var(--line);background:rgba(15,36,67,.7);border-radius:999px;padding:12px 34px;font-size:21px;letter-spacing:2px;white-space:nowrap;color:var(--muted)}
+.pill b{color:var(--text);font-weight:500}

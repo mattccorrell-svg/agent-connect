@@ -10,6 +10,7 @@ A personal fork of [AnkiConnect](https://foosoft.net/projects/anki-connect/) by 
 - **`webBindPort`** — default `8766`. Port the server listens on. Stock AnkiConnect defaults to 8765; keeping these distinct lets both add-ons run at once.
 - **`webCorsOriginList`** — default `["http://localhost"]`. Origins allowed CORS access. The `ANKICONNECT_PLUS_CORS_ORIGIN` environment variable appends one more origin.
 - **`ignoreOriginList`** — default `[]`. Origins that are silently denied without prompting.
+- **`webBackgroundReads`** — default `true`. Read-only requests (`findCards`, `findNotes`, `notesInfo`, `notesSlim` and the other actions listed in SPEC §3.1, or a `multi` made only of them) run on Anki's background collection worker, the way Anki's own Browse searches do, so a long search no longer freezes the Anki window. Anything that writes, opens a window, or arrives during a sync still runs on the main thread. Set to `false` to put every request back on the main thread.
 
 ### Suspension control
 
@@ -23,6 +24,15 @@ These two keys are *defaults* only — an explicit parameter on the call always 
 The RESOLVED value of both keys on this install — and whether each came from this config or the shipped default — is served machine-readably by the `plusInfo` action as `effectiveConfig`, through the same code path the two write actions use. `source: "user_config"` means the key sits in your saved config; `"shipped_default"` means the shipped value is in force. Saving this config dialog stores every key at once, so after one save both keys report `user_config`.
 
 A value that is not a JSON boolean is ignored and the documented default above applies (a config typo must not fail a write action).
+
+### First Aid PDF
+
+- **`first_aid_pdf`** — default `""` (none chosen). The path of **your own** First Aid PDF, for the `firstAid*` actions (First Aid pages for AnKing cards, as in UBridge). It is set by `firstAidPick`, which opens Anki's own file dialog so **you** choose the file; no request can set it. Clear it (back to `""`) to disconnect the PDF. The PDF is only read, on this computer — never copied, changed, uploaded or sent. The first time, each page's words are noted in this add-on's `user_files/first_aid_index.json` so finding pages is quick after that; delete that file any time (it is rebuilt when needed).
+
+### Add-on test bench (SPEC 36)
+
+- **`devTools`** — default `false`. Turns on the actions that drive Anki's windows: `guiWebEval` (run JavaScript in a webview), `guiMenuAction`, `guiDialogAction`, `addonConfig` with `set`, and `addonSetEnabled`. Off, they answer `[dev_tools_disabled]`. **Security:** with `devTools` on, anything that can reach this port can click through Anki and run code in its pages, so set `apiKey` too. Meant for a sandbox Anki (`tools/anki_sandbox.py` turns it on there), not your everyday profile. Screenshots, the window list, `addonList`, `addonErrors`, `agentLog` and reading `addonConfig` work either way. Reported in `plusInfo`'s `effectiveConfig`.
+- **`agentLog`** — default `true`. Every successful write through this API (Agent Connect's and upstream's, e.g. `addNote`, `deleteNotes`; dry runs excluded) adds one line to this add-on's `user_files/agent_log.jsonl`: time, action, the parameter *names*, number counts from the result, and the undo entry. Never parameter values or field content. Rotated at about 5 MB (one older file kept). Read it with `agentLog`. Set to `false` to stop recording. An agent cannot change this key (or any of this add-on's keys) through `addonConfig`.
 
 ### Environment variables
 

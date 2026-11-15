@@ -26,10 +26,12 @@ this module never imports aqt so it stays headless-testable.
 import base64
 import binascii
 import datetime
+import html
 import json
 import os
 import re
 import unicodedata
+import urllib.parse
 
 import anki.collection
 import anki.consts
@@ -42,7 +44,7 @@ from anki.errors import (FilteredDeckError, Interrupted, InvalidInput,
                          NetworkError, NotFoundError, SearchError, SyncError,
                          SyncErrorKind)
 
-PLUS_VERSION = "1.5.0"
+PLUS_VERSION = "1.8.0"
 # The SPEC revision this code implements, kept in lockstep with SPEC.md's
 # "Version: <PLUS_VERSION> (spec revision <PLUS_SPEC_REVISION>" header (test-
 # locked). Revision 15 is the first revision that changed what two actions DO
@@ -65,7 +67,24 @@ PLUS_VERSION = "1.5.0"
 # touched by this action, per AnkiHub's ToS automated-use clause and the
 # project's written-permission constraint) and again changes NO existing
 # action's defaults: same rule, minor moves (1.4.0 -> 1.5.0).
-PLUS_SPEC_REVISION = 20
+# Revision 21 adds FOUR actions (SPEC 34, First Aid pages from the user's
+# own PDF: firstAidStatus/firstAidPick/firstAidFind/firstAidPage, ported from
+# UBridge) and changes NO existing action's defaults: same rule, minor moves
+# (1.5.0 -> 1.6.0).
+# Revision 22 (SPEC 3.1 amended) runs read-only requests on Anki's collection
+# worker thread so a long search stops freezing the Anki window. No action's
+# params, defaults, keys or results change, so only the PATCH moves
+# (1.6.0 -> 1.6.1).
+# Revision 23 adds ONE action (SPEC 35, restartAnki — quit and reopen Anki so
+# add-on changes load without a human; macOS only) and adds plusInfo's
+# 'instance' key so a caller can tell the reopened Anki from the old one. No
+# existing action's defaults change: minor moves (1.6.1 -> 1.7.0).
+# Revision 24 (SPEC 36-39, 2026-11-15): the add-on test bench, the
+# collection doctor, tuning/restructuring, and plusInfo's token-saving
+# modes -- 28 new actions, additive; checkDatabase-style full-sync opt-ins
+# and the unused-media safety net tighten new actions only: minor moves
+# (1.7.0 -> 1.8.0).
+PLUS_SPEC_REVISION = 24
 PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "addImageOcclusionNote", "getImageOcclusionNote",
                 "updateImageOcclusionNote", "queryRevlog", "createBackup",
@@ -125,6 +144,75 @@ PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "getEmptyCards",
                 # delete empty cards the way anki's own dialog does: never a note's last card, one undoable batch
                 "deleteEmptyCards",
+                # First Aid pages from the user's OWN PDF (SPEC 34): is it chosen + indexed? (starts indexing; never the network)
+                "firstAidStatus",
+                # Anki's own file dialog: the HUMAN chooses the PDF (the path never travels in a request)
+                "firstAidPick",
+                # AnKing #FirstAid tags -> pages of that PDF, UBridge's in-order matcher (read-only)
+                "firstAidFind",
+                # one page of that PDF as a PNG, the tag's headings highlighted (read-only, drawn in memory)
+                "firstAidPage",
+                # quit Anki and reopen it (macOS) so add-on changes load without a human; poll plusInfo's instance.pid
+                "restartAnki",
+                # --- test bench (rev 24) ---
+                # PNG of the main window, the active dialog, or a window by title (QWidget.grab, works offscreen)
+                "guiScreenshot",
+                # visible top-level windows/dialogs: title, class, modal, active, geometry (read-only)
+                "guiWindows",
+                # [devTools] run JS in the reviewer/deck browser/overview/editor/bottom bar/toolbar webview, get the JSON value
+                "guiWebEval",
+                # [devTools] trigger a main-window menu item by its visible path, e.g. "Tools/Check Database"
+                "guiMenuAction",
+                # [devTools] press a button in, or close, an open dialog (dismiss what a test opened)
+                "guiDialogAction",
+                # every add-on folder: name, AnkiWeb id, enabled, loaded, modified, config, version (read-only)
+                "addonList",
+                # uncaught exceptions since Agent Connect loaded, attributed to add-on folders, + failed imports
+                "addonErrors",
+                # read an add-on's config; [devTools] merge-set keys it ships, with a diff and dryRun
+                "addonConfig",
+                # [devTools] enable/disable an add-on (never Agent Connect itself); takes effect on restart
+                "addonSetEnabled",
+                # the audit trail: one line per successful write (action, param KEYS, counts, undo entry)
+                "agentLog",
+                # --- doctor (rev 24) --- SPEC 37, logic in mechanic.py
+                # one-call "under the hood" summary: versions, sizes, deck tree counts, note types, presets (read-only)
+                "collectionOverview",
+                # read-only health report: findings with severity, capped sample ids and the action that fixes each
+                "collectionDoctor",
+                # Anki's Browse > Find Duplicates as data; optional 'duplicate' tagging as one undoable batch
+                "findDuplicateNotes",
+                # leech cards with lapses, ease/difficulty, last review and short stripped fields (read-only)
+                "leechReport",
+                # Anki's Tools > Check Database, after a backup; reports problems and full-sync truth
+                "checkDatabase",
+                # Anki's Tools > Check Media (it renames bad file names and clears undo); dryRun = read-only scan
+                "checkMedia",
+                # move unused media to Anki's media trash (recoverable); refuses anything still referenced
+                "trashUnusedMedia",
+                # Check Media > Restore Deleted: bring trashed media back
+                "restoreTrashedMedia",
+                # review + learning due per day for the next N days, plus overdue now (read-only)
+                "workloadForecast",
+                # --- tuning (rev 24) ---
+                # every options preset: key settings, FSRS on/params, decks using it (read-only)
+                "deckPresetReport",
+                # validated preset edit with old->new diff and dryRun; one undoable deck-options Save
+                "updateDeckPreset",
+                # point decks (optionally + subdecks) at a preset; filtered decks refused; one undo entry
+                "assignDeckPreset",
+                # new preset (defaults or cloned) with dryRun, undo, name-collision refusal
+                "createDeckPreset",
+                # Anki's own FSRS optimizer as a background job; applies only better params (apply=true)
+                "fsrsOptimize",
+                # Anki's own FSRS workload simulator per desired retention, as a background job (settings untouched)
+                "fsrsSimulate",
+                # poll an fsrsOptimize/fsrsSimulate job (reads only the add-on's job state)
+                "fsrsJobStatus",
+                # note types: counts, fields, templates, sort field, clones, unused, AnkiHub-managed (read-only)
+                "noteTypeReport",
+                # Browse > Change Note Type: explicit maps, data-loss dry run, full-sync + AnkiHub guards
+                "changeNoteType",
                 "plusInfo"]
 # One-line summaries served by plusInfo's actionDocs (SPEC 4.9): the
 # discoverability surface for LLM callers. Keep every PLUS_ACTIONS name
@@ -166,8 +254,64 @@ PLUS_ACTION_SUMMARIES = {
     "rebuildFilteredDeck": "Empty-then-regather ONE existing filtered deck by its SAVED search terms (col.sched.rebuild_filtered_deck — the deck's own Rebuild button): cards go home, then the saved searches gather from scratch, one undoable op. Reports both halves honestly: returnedFirst (pre-op residency, observed before the op) and cardsGathered (post-op residency). Rebuilding to zero is legal and leaves the deck empty (anki's behavior); rebuilding an EMPTY deck whose saved terms would also gather nothing is a reported no-op (nothing written, no undo entry). Exactly one of deckName/deckId; a regular deck is [validation_error]. dryRun predicts wouldReturn + wouldGather with the same exact/bounds semantics as createFilteredDeck — except the deck's OWN cards count as re-gatherable — and termsIgnored counts saved terms beyond the two anki actually gathers.",
     "getEmptyCards": "Anki's Tools > Empty Cards report as data (read-only): per note, the empty cards' ids and ordinals, exactly which of them deleteEmptyCards would delete, and the one card it would PROTECT when every card of the note is empty (deletion never removes a note's last card — anki's own dialog rule). Optional deckName scopes to notes with at least one empty card homed in that subtree. checkDeckIntegrity's clozeCardMismatch DETECTS the drift; this is the actionable report.",
     "deleteEmptyCards": "Delete empty cards as one undoable batch, honoring the same protection as anki's own Empty Cards dialog with 'keep notes' on: an all-empty note keeps its first card (reported in 'protected') and the note itself is NEVER deleted — notesPreserved post-checks that. noteIds=null acts on everything the live report finds; requested ids without empty cards land in skipped with a reason. dryRun previews the exact card ids.",
-    "plusInfo": "Name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), and a 'recipes' list of named call patterns; works before a profile is open.",
+    "firstAidStatus": "Is the user's OWN First Aid PDF chosen and indexed? {file (its name only, never its folder), pageCount, ready, progress 0..1, problem}. problem is null, 'missing' (the chosen file is not there any more), 'scan' (no text to search, or not readable as a PDF at all), 'password' (password-protected) or 'unavailable' (this Anki's Qt has no PDF reader, PyQt6.QtPdf). When a PDF is chosen and not indexed yet, this starts indexing it on a background thread (once per file: the page-text index is kept in the add-on's user_files) — poll until ready. The PDF is only read, on this computer: never copied, changed, uploaded or sent; nothing here touches the network or the collection.",
+    "firstAidPick": "Open Anki's own file dialog so the HUMAN chooses their First Aid PDF; saves its path in config key 'first_aid_pdf', starts indexing it, and answers with firstAidStatus's shape — or {cancelled: true}. The path never travels in a request: only this dialog sets it. Blocks until the dialog closes (other requests are still answered meanwhile); a second firstAidPick while the dialog is open is [validation_error]; before Anki's main window is up it is [collection_unavailable] (retryable). When this Anki can't read PDFs it opens nothing and returns the status (problem 'unavailable').",
+    "firstAidFind": "Map AnKing First Aid tags ('#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma', with or without a trailing '::Extra'; at most 100 per call) to pages of the user's own First Aid PDF, by text search (UBridge's matcher: a numbered topic is placed IN ORDER with its section's other topics, read once from the collection's own #FirstAid tags, so a name on an earlier flowchart page doesn't win). pages[tag] is {page (0-based), label (the number printed on that page)} or null (not a First Aid topic tag, or no page has it). While the index isn't ready, pages is {} — poll firstAidStatus; like it, this starts indexing a chosen PDF that isn't indexed yet. near is how many pages a viewer may turn to either side of a topic's own. Never touches the network; reads the collection's tag list only.",
+    "firstAidPage": "Draw ONE page of the user's First Aid PDF as a PNG, 1400 px wide (UBridge's renderer), with the tag's headings lightly highlighted when 'tag' (a First Aid tag, as for firstAidFind) is given. A page outside the PDF is [invalid_param]; no PDF chosen, or the file gone, is [not_found]; a PDF this Anki can't draw is [unsupported_format]. Read-only: drawn in memory and returned, never written to disk, and it starts no indexing.",
+    "restartAnki": "Quit Anki and open it again (macOS only), so add-on changes load without a human restarting it. Answers first, then Anki closes about half a second later through its normal quit path (the collection is saved as on any quit) and a small helper process reopens the same Anki app once the old one has exited. syncOnClose=false (default) skips only the close-time AnkiWeb sync; the reopened profile still runs Anki's own sync-on-open when auto sync is on (reported as reopenSyncs), and every add-on's startup work runs again (AnkiHub's sync on startup included, if you turned it on). To wait for it: poll plusInfo until instance.pid differs from the pid this returned (connection refused in between is normal). An Add window with unsaved input makes Anki ask the human before closing; if they cancel, Anki stays open and nothing reopens. A second call while one is pending returns {scheduled: false, reason: 'already_scheduled'}. dryRun=true reports what would happen and does nothing.",
+    # --- test bench (rev 24) ---
+    "guiScreenshot": "PNG screenshot of Anki: target 'main' (default), 'active' (the frontmost dialog) or 'window' with a title substring (or a class name like 'QMessageBox', or text of a title-less message box). QWidget.grab() paints offscreen, so it works headless and needs no screen-recording permission; reviewer/editor webview content is included. overlays=true (default) also paints other visible windows over that area (an add-on's frameless overlay, tooltips, dialogs) at their screen positions, as a real screenshot would. Saved to path (absolute, .png) or the add-on's user_files/screenshots/ (newest 50 kept); returns the file path, and base64 only with returnBase64=true (maxWidth scales it down first).",
+    "guiWindows": "Read-only list of Anki's visible top-level windows and dialogs: title, className, objectName, modal, active, isMain, geometry [x, y, w, h], plus the main window's state (deckBrowser/overview/review) and the active modal dialog's title. Use it to spot a dialog that blocks a test.",
+    "guiWebEval": "[devTools] Evaluate JavaScript in one of Anki's webviews and return its JSON value: target reviewer, deckBrowser, overview (each only while showing), editor (the open Edit/Add/Browser editor), bottomBar or toolbar. The source may be statements; the last expression is the value; a Promise is awaited. A JS exception comes back as {ok: false, error, stack}, not as an API error. Waits at most timeoutMs (<= 10000) in a short nested event loop, then [timeout]. Refused with [dev_tools_disabled] while config key devTools is false.",
+    "guiMenuAction": "[devTools] Trigger a main-window menu item by its visible text path, e.g. 'Tools/Check Database' ('&' mnemonics, shortcuts and trailing '...' ignored, case-insensitive). Deferred to the next event-loop turn so a dialog it opens doesn't block the reply; an unknown path is [not_found] listing the available paths. Refused with [dev_tools_disabled] while devTools is false.",
+    "guiDialogAction": "[devTools] Press a button (by its visible text) in an open dialog, or close it, matching the window by a title substring, else an exact class name ('QMessageBox'), else text inside a title-less message box (macOS message boxes have no title) - how a test dismisses dialogs it opened. Never acts on the main window (use guiExitAnki). Deferred like a human click. Refused with [dev_tools_disabled] while devTools is false.",
+    "addonList": "Read-only list of every add-on folder in addons21: folder, name, ankiwebId (numeric folders), enabled, compatible, loaded (imported this session), modifiedMs (newest file), hasConfig, version (when declared).",
+    "addonErrors": "Uncaught exceptions recorded since Agent Connect loaded (sys.excepthook and threading.excepthook are wrapped and always chained, so Anki's own error dialog still appears), newest first, each attributed to the add-on folder of the innermost add-on frame (null = Anki itself); plus failedToLoad: enabled add-ons that did not import at startup. sinceMs filters, limit caps (default 20), clear=true empties the buffer after reading. Ring buffer of 200.",
+    "addonConfig": "Read an add-on's config (shipped config.json merged with the user's saved keys); with devTools off, values under secret-looking keys (key, token, secret, password, auth, cookie, session, credential) are masked and listed in 'redacted'. With 'set' [devTools]: merge those keys in, refusing keys the add-on's config.json does not ship unless allowNewKeys=true; returns the diff and whether a restart is needed (no live config hook). dryRun=true writes nothing. Agent Connect's own config is refused (the human's to change).",
+    "addonSetEnabled": "[devTools] Enable or disable an add-on by folder (takes effect when Anki restarts: restartAnki). Refuses Agent Connect itself (it would cut the API off) and refuses to enable an add-on that conflicts with an enabled one (Anki would disable it with a dialog). dryRun=true writes nothing.",
+    "agentLog": "Read the audit trail, newest first: one line per successful, non-dry-run write request (Agent Connect writes and upstream writes like addNote/deleteNotes), with ts, action, param KEYS (never values), integer counts from the result, and the undo entry name (a caller's custom undoLabel is logged as '(custom label)', never its text). Never field content. Config key agentLog (default true) turns recording off; user_files/agent_log.jsonl, rotated at about 5 MB.",
+    # --- doctor (rev 24) ---
+    "collectionOverview": "One-call 'under the hood' summary (read-only): Anki version, scheduler, FSRS on/off, collection and media sizes, note/card totals, deck tree with due/suspended/total counts, note types with note counts, presets with the decks using them, tag count, last modified. Lists capped at limit, each with its true total.",
+    "collectionDoctor": "Read-only health report of the whole collection (or one deck's subtree): findings [{check, kind, severity error|warn|info, count, summary, sampleIds (capped at sampleLimit), fix: {action, params}, manualHint}]. Checks: databaseIntegrity, missingMedia, brokenClozes, emptyCards, duplicateNotes, emptyFirstField, largeFields, leeches, deckPresets, overdue, filteredDecks, emptyDecks, noteTypes, unusedTags, unusedMedia, largeMedia; pass checks=[...] for a subset. A clean collection returns no findings.",
+    "findDuplicateNotes": "Anki's Browse > Notes > Find Duplicates as data: groups of notes sharing the same (HTML-stripped) value in fieldName, optionally within a search. tagDuplicates=true adds the GUI's own 'duplicate' tag to every listed note as one undoable batch (dryRun previews).",
+    "leechReport": "Read-only list of leech cards (Anki's 'leech' tag, or lapses at the home preset's leech threshold; minLapses overrides) with lapses, ease or FSRS difficulty, last review and short stripped fields, for rewriting. Most-lapsed first.",
+    "checkDatabase": "Anki's own Tools > Check Database, after taking a fresh backup (refuses to run without one). If the read-only prediction finds a repair that forces a full sync, a real run needs acceptFullSync=true. Reports Anki's problem lines, the backup path, and whether the next sync must be a FULL sync. Not undoable (Anki clears the undo stack): the backup is the way back. dryRun runs only the read-only checks that predict it.",
+    "checkMedia": "Anki's own Tools > Check Media: missing and unused files (capped lists + counts). The real check MUTATES: it renames files with invalid names and turns pasted base64 (data:) images into media files, rewriting the notes involved, and clears the undo stack; renamed/notesModified report exactly that. dryRun=true is a read-only scan that predicts it.",
+    "trashUnusedMedia": "Move unused media files (all, or the names given) into Anki's media trash, where Check Media > Restore Deleted (restoreTrashedMedia) brings them back. Refuses the whole call if any name is still referenced. Not on Anki's undo stack. dryRun lists exactly what would move, with bytes.",
+    "restoreTrashedMedia": "Check Media > Restore Deleted: move every file in Anki's media trash back into the media folder (a name taken by a different file is restored under a hashed name, reported in renamedOnConflict). dryRun lists the trash.",
+    "workloadForecast": "Read-only: review and learning cards due per day for the next N days (from each card's due date; no daily limits applied, no simulation, new cards excluded), plus how many are overdue now.",
+    # --- tuning (rev 24) ---
+    "deckPresetReport": "Read-only: every deck options preset with the settings updateDeckPreset can change (new/day, reviews/day, learning/relearning steps, max interval, desired retention, bury, gather/sort/review order, leech, graduating intervals), FSRS params present (count + version; includeParams=true lists them), and the decks using it (count + first 20 names). fsrsEnabled is collection-level.",
+    "updateDeckPreset": "Change settings of ONE preset (presetId or presetName) through the deck options Save path (update_deck_configs): validated set {camelCase keys}, unknown keys and out-of-range values refused with the supported list, old->new diff, dryRun, one undo entry. Unlike upstream saveDeckConfig it never wipes Anki's undo history. No-op sets write nothing.",
+    "assignDeckPreset": "Point decks (deckNames or deckIds; includeSubdecks=true also their regular subdecks; unlike Anki's Save to All Subdecks, every deck keeps its own new/review limits) at a preset, one undo entry, dryRun lists what would move. Filtered decks are refused (they have no preset). Uses the options screen's own Save, so (as in Anki) new cards are re-positioned when the preset's new-card insertion order differs.",
+    "createDeckPreset": "Add a preset from Anki's defaults or cloneFrom (preset id or name), one undo entry, dryRun. Refuses a name already taken (case-insensitive) instead of creating a second preset with the same name; upstream cloneDeckConfigId does neither check and wipes the undo history. No deck is assigned.",
+    "fsrsOptimize": "Anki's own FSRS optimizer (Options > Optimize: same search, ignore-before date, relearning-step count) for one preset or all=true, run as a background job: returns {jobId}; poll fsrsJobStatus. Result per preset: reviewCount, currentParams, newParams, evaluation (log loss + RMSE, current vs new) and decision apply|keep_current|insufficient_reviews. Writes only with apply=true, only params that evaluate better (force=true overrides), as one undo entry. dryRun=true returns the plan without running. One preset with too little history ends the job with error code insufficient_reviews.",
+    "fsrsSimulate": "Anki's own FSRS workload simulator (the deck options simulator) for one preset at one or more desiredRetention values (default: the preset's own), run as a background job: returns {jobId}; poll fsrsJobStatus. Per retention: total/avg/peak reviews, minutes, new cards, last-30-day averages, memorized at end; series='weekly'|'daily' adds per-period arrays. Optional newCardsPerDay/reviewsPerDay/additionalNewCards what-ifs. Changes no settings or schedules, but like Anki's own simulator it stores computed FSRS memory states on the simulated cards (see preserves).",
+    "fsrsJobStatus": "Poll an FSRS job: {jobId, kind, state running|done|error, startedMs, finishedMs, result, error {code, message}}. jobId omitted = the latest job. Jobs live in memory (last 10, lost on restart).",
+    "noteTypeReport": "Read-only: note types with note and card counts, fields, templates, sort field, kind (standard/cloze), cloneOf (Anki's 'Name-1a2b3' import clones), unused, ankihubManaged (has an ankihub_id field). Paged with limit/offset; total, truncated, unused and clone counts.",
+    "changeNoteType": "Browse > Notes > Change Note Type for noteIds that share ONE note type. fieldMap {oldField: newField|null} and (between two standard types) templateMap {oldTemplate: newTemplate|null} must list every current name on a real run; dryRun=true without them shows Anki's suggested maps. The dry run counts the data loss: non-empty fields dropped, cards deleted (templates removed). SCHEMA CHANGE: the next AnkiWeb sync is a one-way full sync, so a real run refuses with [validation_error] (message names the full sync) unless acceptFullSync=true. Notes of an AnkiHub-managed type (ankihub_id field) are refused unless allowAnkiHubNotes=true. One undo entry, which also clears the full-sync mark if nothing else changed the schema.",
+    "plusInfo": "Self-description. Save tokens: detail='brief' gives one line per action (~2k tokens); actions=['name', ...] gives full docs for just those (upstream names too). With no params: name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), 'instance' (this Anki process's pid and when Agent Connect loaded, so a caller can tell a restarted Anki from the old one), and a 'recipes' list of named call patterns; works before a profile is open.",
 }
+
+
+# plusInfo detail='brief' (SPEC 39): one line per action. The first
+# sentence of the summary, capped, so the whole catalog costs ~2k tokens.
+PLUS_INFO_BRIEF_SUMMARY_MAX = 120
+PLUS_INFO_BRIEF_NEXT = (
+    "This is the brief catalog. Before calling an action, get its params, "
+    "return shape and side effects with plusInfo {\"actions\": [\"name\", ...]} "
+    "(upstream AnkiConnect names work too). Errors look like '[code] message'; "
+    "call plusInfo with no params for everything at once (~20k+ tokens).")
+
+
+def brief_summary(text, limit=PLUS_INFO_BRIEF_SUMMARY_MAX):
+    """First sentence of an action summary, capped at `limit` chars."""
+    text = ' '.join(text.split())
+    match = re.search(r'(?<=[.!?])\s', text)
+    first = text[:match.start()] if match else text
+    if len(first) > limit:
+        first = first[:limit - 1].rstrip() + '\u2026'
+    return first
 
 # plusInfo actionDocs 'returns' (SPEC 4.9, revision 13 — round-3 field feedback
 # ASK 1). actionDocs documented INPUTS and nothing else, so callers guessed
@@ -455,6 +599,102 @@ PLUS_ACTION_RETURNS = {
         "An all-protected or empty target set is a data no-op: cardsDeleted 0, undoEntry "
         "null, nothing written. dryRun=true returns {wouldDelete: [cardId], notesAffected, "
         "protected, skipped, undoEntry: null}.",
+    "firstAidStatus":
+        "{file: str|null (the chosen PDF's file NAME only, never its folder path; null when "
+        "none is chosen), pageCount: int (0 until the PDF has been opened), ready: bool (indexed "
+        "and searchable), progress: number 0..1 (share of its pages indexed; 1 once ready), "
+        "problem: null|'missing'|'scan'|'password'|'unavailable'} — 'missing': the chosen file "
+        "is not there any more; 'scan': no text to search (or not readable as a PDF at all); "
+        "'password': password-protected; 'unavailable': PyQt6.QtPdf can't load in this Anki "
+        "(reported even with no PDF chosen). A problem means ready stays false; choosing "
+        "another file (firstAidPick) is the way out of the first three.",
+    "firstAidPick":
+        "{file, pageCount, ready, progress, problem} (firstAidStatus's shape) for the PDF just "
+        "chosen (indexing has started: ready is usually false at first — poll firstAidStatus), "
+        "or {cancelled: true} when the human closed the dialog without choosing (config "
+        "unchanged). With problem 'unavailable' no dialog was opened.",
+    "firstAidFind":
+        "{ready: bool, progress: number 0..1, near: int (12: pages a viewer may turn to either "
+        "side of a topic's own), pageCount: int, pages: {tag: {page: int (0-based page index), "
+        "label: str (the page number PRINTED on that page, e.g. '133')} | null}} — keyed by "
+        "each tag exactly as sent; null = not a First Aid topic tag, or no page of the PDF has "
+        "it. pages is {} while ready is false (not indexed yet, no PDF chosen, or a problem — "
+        "firstAidStatus says which).",
+    "firstAidPage":
+        "{type: 'image/png', data: str (base64 PNG, 1400 px wide), page: int (as asked), "
+        "label: str (the page number printed on it), pageCount: int} — with 'tag', that "
+        "topic's headings (then its parent's) are lightly highlighted where they appear on "
+        "this page; nothing is highlighted on a page that doesn't have them.",
+    "restartAnki":
+        "{scheduled: true, pid: int (THIS Anki process; the reopened one has a new pid), "
+        "relaunch: {app: str} (the .app bundle being reopened) | {bundleId: str} (when the "
+        "running Anki is not inside a .app, macOS opens it by bundle id), syncOnClose: bool, "
+        "reopenSyncs: bool (auto sync is on and you are logged in to AnkiWeb, so Anki's own "
+        "sync-on-open will run), closeInMs: int, giveUpSecs: int (the helper stops waiting "
+        "for Anki to exit after this long and reopens nothing)} — or {scheduled: false, "
+        "reason: 'already_scheduled', pid} while one is pending (a normal response, NOT an "
+        "error). dryRun=true: {dryRun: true, wouldRestart: true, pid, relaunch, syncOnClose, "
+        "reopenSyncs, giveUpSecs}, nothing done.",
+    # --- tuning (rev 24) ---
+    "deckPresetReport":
+        "{fsrsEnabled: bool, presets: [{id, name, newPerDay, reviewsPerDay, learningSteps: "
+        "[minutes], relearningSteps: [minutes], maximumInterval, desiredRetention, buryNew, "
+        "buryReviews, buryInterdayLearning, newCardGatherPriority, newCardSortOrder, "
+        "reviewOrder, leechThreshold, leechAction, graduatingIntervalGood, "
+        "graduatingIntervalEasy, minimumLapseInterval, fsrsParamsVersion: 6|5|4|null, "
+        "fsrsParamsCount: int, fsrsParams?: [number] (includeParams=true), decks: {total, "
+        "names: [str] (first 20), truncated}}], total: int, supportedKeys: [str]}",
+    "updateDeckPreset":
+        "{presetId, name, changed: [{key, old, new}], undoEntry: str|null} — changed is "
+        "re-read after the save; [] with undoEntry null when every value already matched "
+        "(nothing written). dryRun=true: {presetId, name, wouldChange: [{key, old, new}], "
+        "undoEntry: null}.",
+    "assignDeckPreset":
+        "{presetId, name, assigned: [{deck, deckId, oldPresetId, newPresetId}], alreadyUsing: "
+        "[deck name], allLanded: bool (post-check), undoEntry: str|null} — undoEntry null and "
+        "assigned [] when every deck already used the preset. dryRun=true: {presetId, name, "
+        "wouldAssign: [{deck, deckId, oldPresetId}], alreadyUsing, undoEntry: null}.",
+    "createDeckPreset":
+        "{presetId: int, name, clonedFrom: str|null (null = Anki's defaults), settings: "
+        "{deckPresetReport keys}, undoEntry: str}. dryRun=true: {wouldCreate: name, "
+        "clonedFrom, settings, undoEntry: null}.",
+    "fsrsOptimize":
+        "{started: true, jobId: str, kind: 'fsrsOptimize'} | {started: false, reason: "
+        "'job_running', jobId} (one FSRS job at a time). The job's result (fsrsJobStatus): "
+        "{fsrsEnabled, presets: [{presetId, name, search, reviewCount (trainable reviews), "
+        "currentParams: [number], newParams: [number], healthCheckPassed?, evaluation: "
+        "{current: {logLoss, rmse}, new: {logLoss, rmse}, currentIs: 'preset'|"
+        "'fsrs_defaults'}|null, decision: 'apply'|'keep_current'|'insufficient_reviews', "
+        "applied: bool}], applied: [presetId], undoEntry: str|null}. dryRun=true (synchronous, "
+        "nothing run): {dryRun: true, fsrsEnabled, wouldOptimize: [{presetId, name, search, "
+        "currentParamsCount, ignoreRevlogsBeforeMs}], apply, undoEntry: null}.",
+    "fsrsSimulate":
+        "{started: true, jobId, kind: 'fsrsSimulate'} | {started: false, reason: "
+        "'job_running', jobId}. The job's result: {presetId, name, search, paramsSource: "
+        "'preset'|'fsrs_defaults', currentDesiredRetention, days, newCardsPerDay, "
+        "reviewsPerDay, additionalNewCards, results: [{desiredRetention, totalReviews, "
+        "totalNewCards, totalMinutes, avgReviewsPerDay, avgMinutesPerDay, peakReviewsPerDay, "
+        "last30AvgReviewsPerDay, last30AvgMinutesPerDay, memorizedAtEnd, series?: {reviews, "
+        "newCards, minutes} (weekly sums or daily values)}]}.",
+    "fsrsJobStatus":
+        "{jobId, kind: 'fsrsOptimize'|'fsrsSimulate', state: 'running'|'done'|'error', "
+        "startedMs, finishedMs: int|null, result: object|null (the action's job result; kept "
+        "on insufficient_reviews too), error: {code, message}|null} — job error codes: "
+        "insufficient_reviews, sync_in_progress, validation_error (preset changed while the "
+        "optimizer ran), batch_reverted, internal.",
+    "noteTypeReport":
+        "{noteTypes: [{id, name, kind: 'standard'|'cloze', noteCount, cardCount, fields: [str], "
+        "templates: [str], sortField: str|null, cloneOf: str|null, ankihubManaged: bool, "
+        "unused: bool}], total, truncated, unused: int, clones: int} — name-sorted, paged by "
+        "limit (default 200)/offset.",
+    "changeNoteType":
+        "{noteCount, from: {id, name}, to: {id, name}, fieldMap: {old: new|null}, "
+        "fieldMapSource: 'caller'|'anki_suggestion', templateMap: {old: new|null}|null (null "
+        "unless both types are standard), templateMapSource, newFieldsLeftEmpty: [str], "
+        "fieldsDropped: [{field, notesWithContent}], cardsToDelete, reviewCardsToDelete, "
+        "revlogRowsOfDeletedCards, warnings: [str] (DATA LOSS lines), fullSyncRequired: true, "
+        "fullSyncAlreadyPending: bool, undoEntry} — a real run adds changed (notes now of the "
+        "new type, post-check) and cardsDeleted (post-check); dryRun has undoEntry null.",
     "plusInfo":
         "{name: str, version: str, specRevision: int (the SPEC revision this build "
         "implements; version's minor moves whenever DEFAULT BEHAVIOR does, so a cached "
@@ -463,13 +703,84 @@ PLUS_ACTION_RETURNS = {
         "side-effectful actions and states what the action does NOT touch. errorCodes: {code: "
         "{retryable: bool, reachable: bool, meaning: str}}, errorPrefixNote: str, "
         "effectiveConfig: {suspendNewCards: {value: bool, source: "
-        "'user_config'|'shipped_default'}, preserveSuspendedOnReschedule: {value, source}} — "
+        "'user_config'|'shipped_default'}, preserveSuspendedOnReschedule: {value, source}, "
+        "devTools: {value, source}, agentLog: {value, source} (SPEC 36)} — "
         "the SPEC 27 knobs RESOLVED for THIS install at call time, through the same config "
         "ladder the write actions use (SPEC 31.3): source 'user_config' means the key sits in "
         "the user's SAVED add-on config — saving Anki's config dialog once stores every key, "
         "after which both legitimately report it — and with no aqt.mw (headless) both report "
-        "the shipped default. recipes: [{name, description, example}], docs: {plus, upstream, "
-        "upstreamSource}}",
+        "the shipped default. instance: {pid: int (this Anki process), loadedMs: int (epoch "
+        "ms when Agent Connect loaded, about when Anki started)} — a different pid means Anki "
+        "restarted (SPEC 35). recipes: [{name, description, example}], docs: {plus, upstream, "
+        "upstreamSource}} With detail='brief': {name, version, specRevision, apiVersion, detail: 'brief', actions: {action: one-line summary}, recipes: [name], effectiveConfig, instance, next: str}. With actions=[...]: {name, version, specRevision, apiVersion, actionDocs for just those, upstreamActions?: {action: {params, docs}}, errorCodes: {code: {retryable}}, errorPrefixNote, recipes: [only those naming them]}.",
+    # --- doctor (rev 24) ---
+    "collectionOverview":
+        "{ankiVersion, scheduler: 'v3', fsrs: bool, today: 'YYYY-MM-DD', collectionBytes, media: "
+        "{files, bytes, subfolders, trashFiles, trashBytes}, notes, cards, cardsByQueue: {new, "
+        "learning, review, suspended, buried}, decks: [{name, new, learn, review, suspended, total, "
+        "filtered?}] (top levels first; due counts are Anki's deck-list numbers, limits applied; "
+        "suspended/total include subdecks), deckTotal, decksTruncated, noteTypes: [{name, notes, "
+        "cloze}], noteTypeTotal, noteTypesTruncated, presets: [{name, id, deckCount, decks (first 5), "
+        "newPerDay, reviewsPerDay}], presetTotal, presetsTruncated, tags: int, lastModifiedMs, "
+        "lastSyncMs, schemaModifiedMs, elapsedMs}",
+    "collectionDoctor":
+        "{scope: deckName|null, checks: [run], findings: [{check, kind, severity, count, summary, "
+        "idType: note|card|deck|file|tag|notetype|preset, sampleIds (first sampleLimit; names for "
+        "non-note/card types), truncated, fix: {action, params}|null, manualHint: str|null, "
+        "breakdown?: {key: count}}], counts: {error, warn, info}, healthy: bool (no error/warn), "
+        "notesInScope, elapsedMs, collectionWide?: [checks that ignored the deck scope]} — "
+        "findings sorted error > warn > info. fix params come in their dry-run form where the "
+        "action has one: run it, read the preview, then repeat with dryRun=false.",
+    "findDuplicateNotes":
+        "{groups: [{value (stripped, first 120 chars), noteIds}] (largest first, first limit), "
+        "totalGroups, totalNotes, truncated, undoEntry: null} — with tagDuplicates=true also {tag, "
+        "alreadyTagged, tagged, undoEntry} (dryRun: wouldTag instead of tagged, undoEntry null). "
+        "Tagging covers EVERY duplicate note, not just the returned groups.",
+    "leechReport":
+        "{cards: [{cardId, noteId, deck (home), lapses, reps, suspended, tagged (has the leech "
+        "tag), lastReviewMs|null, fields: {name: short stripped text} (first two non-empty), "
+        "difficultyPct + stabilityDays (FSRS) or easePct (SM-2)}], total, truncated, threshold: "
+        "{minLapses, perPreset}}",
+    "checkDatabase":
+        "{ok: bool (Anki found nothing to fix), problems: [Anki's lines], backupPath, backupCreated "
+        "(false = nothing changed since the newest backup, which backupPath names), schemaChanged "
+        "(this run forced a full sync), fullSyncRequired (the next sync must be full, including "
+        "for reasons that predate this run, e.g. never synced), undoEntry: null, elapsedMs} — "
+        "dryRun=true: {dryRun: true, wouldBackup: true, predicted: [doctor findings], "
+        "fullSyncLikely, fullSyncRequiredNow, undoEntry: null}.",
+    "checkMedia":
+        "{missing: [name], missingCount, missingNoteIds, missingNoteCount, unused: [name], "
+        "unusedCount, renamed: [{from, to}], renamedCount, notesModified, haveTrash, "
+        "schemaChanged, truncated, undoEntry: null} (lists capped at limit) — dryRun=true: "
+        "{dryRun: true, missing..., unused..., unusedBytes, wouldRename: [name], "
+        "wouldRenameCount, wouldExtractInlineNotes (notes with pasted data: images the real "
+        "check turns into media files), emptyFiles, subfolders, haveTrash, truncated, "
+        "undoEntry: null}.",
+    "trashUnusedMedia":
+        "{trashed: [name], trashedCount, bytes, truncated, notMoved: [name], skipped: [{name, "
+        "reason}], trashFolder, recoverWith: 'restoreTrashedMedia', undoEntry: null} — dryRun=true: "
+        "{dryRun: true, wouldTrash: [name], count, bytes, truncated, skipped, trashFolder, "
+        "undoEntry: null}. A referenced name refuses the whole call ([validation_error]).",
+    "restoreTrashedMedia":
+        "{restored: [name], restoredCount, alreadyPresent (identical copies dropped), "
+        "renamedOnConflict: [{from, to}], stillInTrash, truncated, undoEntry: null} — "
+        "dryRun=true: {dryRun: true, wouldRestore: [name], count, bytes, conflicts: [name], "
+        "conflictCount, truncated, undoEntry: null}.",
+    "workloadForecast":
+        "{startDate: 'YYYY-MM-DD' (today, rollover-aware), days, review: [int per day], "
+        "learning: [int per day], overdue: {review, learning}, total} — day 0 is today; suspended, "
+        "buried and new cards are not counted.",
+    # --- test bench (rev 24) ---
+    "guiScreenshot": "{path: str, width: int, height: int, target: 'main'|'active'|'window', windowTitle: str, overlays: [title or class name of each window painted on top], data?: base64 PNG (only with returnBase64=true)}",
+    "guiWindows": "{windows: [{title, className, objectName, modal: bool, active: bool, isMain: bool, geometry: [x, y, width, height]}] (at most 50), total: int, truncated: bool, mainState: str, activeModal: str|null}",
+    "guiWebEval": "{ok: true, value: any JSON, note?: str (value was not JSON-serializable; String(value) returned), truncated?: true + totalChars + preview (value over 200000 chars)} | {ok: false, error: str, stack: str} (the JS threw or the page gave no result) — plus target, windowTitle, elapsedMs on both",
+    "guiMenuAction": "{path: str (canonical labels), triggered: true, checkable: bool, checked: bool|null}",
+    "guiDialogAction": "{window: str, pressed: str} | {window: str, closed: true}",
+    "addonList": "{addons: [{folder, name, ankiwebId: int|null, enabled: bool, compatible: bool, loaded: bool, modifiedMs: int, hasConfig: bool, version: str|null}], total: int}",
+    "addonErrors": "{errors: [{ts: int, addon: str|null, type: str, message: str (<=500 chars), traceback: str (last 4000 chars), source: 'excepthook'|'thread'}] (newest first, <= limit), total: int, truncated: bool, failedToLoad: [{folder, name}], capturing: bool (false = another add-on replaced the hook)}",
+    "addonConfig": "{folder, config: object|null, hasConfig: bool, redacted: [dotted key paths masked]} (read) | {folder, config (after), changed: [{key, before, after, new: bool}], restartRecommended: bool, appliedLive: bool, liveUpdateError?: str} (set) — dryRun=true: {folder, config, changed, restartRecommended, dryRun: true}",
+    "addonSetEnabled": "{folder, enabled: bool, changed: bool, restartRequired: bool} — dryRun=true: {folder, dryRun: true, wouldChange: bool, enabled: bool}",
+    "agentLog": "{entries: [{ts: int, action: str, paramKeys: [str], counts: {key: int}, undoEntry?: str}] (newest first, <= limit), total: int, truncated: bool, enabled: bool, file: str}",
 }
 
 
@@ -490,6 +801,13 @@ _ANKIHUB_SUGGEST_PRESERVES = (
     "newly-added media referenced by the note is content-hash RENAMED across the whole "
     "collection (raw SQL, not undoable) and the referencing note FIELDS are rewritten to "
     "match, before the background S3 upload.")
+_FIRST_AID_READ_PRESERVES = (
+    "The entire collection (firstAidFind only READS its tag list, once per PDF, for "
+    "AnKing's topic order), the config, and the PDF itself — only read, on this computer, "
+    "never copied, changed, uploaded or sent; nothing touches the network. The one write: "
+    "when the chosen PDF is not indexed yet, the call starts indexing it on a background "
+    "thread, which saves the page-text index first_aid_index.json in the add-on's "
+    "user_files folder (never the repo, never the collection).")
 PLUS_ACTION_PRESERVES = {
     "bulkAddNotes":
         "Every PRE-EXISTING note and card: scheduling, suspension, flags, tags, note ids, "
@@ -627,6 +945,104 @@ PLUS_ACTION_PRESERVES = {
         "calls, and submission happens only when the human right-clicks the selection and "
         "presses Submit in AnkiHub's own UI. GUI side effect, disclosed: the Browser opens "
         "(or refocuses) on a 'nid:...' search — its previous search is replaced.",
+    "firstAidStatus": _FIRST_AID_READ_PRESERVES,
+    "firstAidFind": _FIRST_AID_READ_PRESERVES,
+    "firstAidPick":
+        "The entire collection (nothing in it is read or changed) and the PDF itself — only "
+        "read, on this computer, never copied, changed, uploaded or sent. Writes exactly two "
+        "things: config key 'first_aid_pdf' (the chosen path; the user's other SAVED keys are "
+        "written back as they were and nothing else is added, so plusInfo's effectiveConfig "
+        "sources do not change) and, once indexing finishes, the page-text index "
+        "first_aid_index.json in the add-on's user_files folder. Cancelling writes nothing. "
+        "GUI side effect, disclosed: a modal file dialog over Anki until the human chooses "
+        "or cancels.",
+    "restartAnki":
+        "The collection: this action reads and writes none of it. Anki's own quit path saves "
+        "it exactly as when you quit by hand (with any backup that is due). syncOnClose=false "
+        "skips only the close-time AnkiWeb sync; nothing is lost, the reopened profile syncs "
+        "on open when auto sync is on. NOT preserved, by design: every open Anki window "
+        "closes (Browser, Add, editors, a review in progress returns to the deck list), and "
+        "every add-on starts fresh, running its startup work again — including AnkiHub's own "
+        "sync on startup, if enabled, which can replace local-only edits to AnkiHub-managed "
+        "notes. An Add window holding unsaved input makes Anki ask the human first; cancelling "
+        "keeps Anki open and nothing reopens.",
+    # --- test bench (rev 24) ---
+    "guiScreenshot": "Read-only for the collection, the add-ons and every window (grab() paints a copy). Writes one PNG: the given path (overwritten if present) or a new file in user_files/screenshots/, where only the newest 50 are kept.",
+    "guiWindows": "Read-only: nothing in the collection, the add-ons or the windows changes.",
+    "guiWebEval": "Whatever the JS does is not controlled: it runs with the page's full power (it can click, pycmd() into Anki, change the collection through bridge commands). The call itself writes nothing else.",
+    "guiMenuAction": "Whatever the menu item does (exactly a human's click). The call itself writes nothing else.",
+    "guiDialogAction": "Whatever the button does (exactly a human's click); close is the window's own close (Escape/the close box). Never touches the main window.",
+    "addonList": "Read-only: no add-on, config or file changes.",
+    "addonErrors": "Read-only, except clear=true empties the in-memory buffer. The hooks it reads always chain to Anki's own handler.",
+    "addonConfig": "Without 'set': read-only. With 'set': only the user's saved config (meta.json 'config') of that one add-on - the user's other saved keys are kept as they were and shipped defaults are not copied in. The collection and other add-ons are untouched. dryRun writes nothing.",
+    "addonSetEnabled": "Only that add-on's enabled flag in its meta.json; the running session is unchanged until Anki restarts. Never Agent Connect itself. dryRun writes nothing.",
+    "agentLog": "Read-only.",
+    # --- doctor (rev 24) ---
+    "findDuplicateNotes":
+        "Read-only unless tagDuplicates=true; then only the duplicate notes' tag lists change "
+        "(one tag appended, already-tagged notes untouched): fields, scheduling, suspension, "
+        "flags, deck assignment, note ids, GUIDs and the card set are untouched.",
+    "checkDatabase":
+        "Nothing Anki's check does not touch: it is Anki's own Check Database, which repairs "
+        "what it finds (deletes cards with no note or no template, fixes field counts, recreates "
+        "missing decks/note types, regenerates missing cards) and may mark the schema changed "
+        "(next sync is FULL). NOT preserved: the undo stack is cleared. A backup is taken first "
+        "and is the way back.",
+    "checkMedia":
+        "Note content, scheduling, suspension, flags, tags, deck assignment, note ids, GUIDs — "
+        "EXCEPT that Anki's check renames media files with invalid names and rewrites the "
+        "referencing notes' fields to match, and extracts pasted data: images into new media "
+        "files, rewriting those fields too (all counted in notesModified). NOT preserved: "
+        "the undo stack is cleared and the collection's modified time moves. No file is deleted "
+        "or trashed.",
+    "trashUnusedMedia":
+        "The entire collection (no note, card, deck or tag changes) and every referenced media "
+        "file — referenced names are refused. Files move to the media trash, not deleted; the "
+        "next media sync removes them from AnkiWeb like Check Media's Delete Unused does. Not on "
+        "the undo stack: restoreTrashedMedia is the way back.",
+    "restoreTrashedMedia":
+        "The entire collection and every file already in the media folder (a name clash restores "
+        "the trashed copy under a new hashed name instead of overwriting). Not on the undo "
+        "stack.",
+    # --- tuning (rev 24) ---
+    "updateDeckPreset":
+        "Every other preset, every deck's preset assignment and its own limits, and the "
+        "collection-level options (FSRS on/off, limits behaviour) — passed back unchanged to "
+        "the Save op and post-checked in tests. Notes, tags, flags and suspension untouched. "
+        "Card rows too, except FSRS memory states (probe-verified; Anki's own Save does the "
+        "same, inside the same undo entry): with FSRS on, changing fsrsParams or "
+        "desiredRetention rewrites the stored memory state (stability, difficulty, desired "
+        "retention) of the preset's cards; with FSRS off, changing fsrsParams clears any "
+        "stored memory states (those cards' mod moves). Due dates are never rescheduled "
+        "(fsrsReschedule is always off); sort and gather orders only affect future queues.",
+    "assignDeckPreset":
+        "Every preset's settings, every other deck's assignment and all limits, the "
+        "collection-level options; notes, tags, flags, suspension. Like Anki's Save, NOT "
+        "preserved (probe-verified): when the new preset's new-card INSERTION order (due vs "
+        "random, set in Anki's options) differs, the moved decks' new cards are re-positioned; "
+        "with FSRS on, their memory states follow the new preset (no due-date rescheduling).",
+    "createDeckPreset":
+        "Everything except the new preset row: no deck is assigned to it, no other preset "
+        "or deck changes (post-checked in tests).",
+    "fsrsOptimize":
+        "With apply=false (default) or dryRun=true: everything — the optimizer and the "
+        "evaluation only read review history. With apply=true: only the applied presets' "
+        "FSRS params change (other settings, other presets, decks, notes untouched); with "
+        "FSRS on, Anki recomputes memory states for those presets' cards in the same undo "
+        "entry, never their due dates.",
+    "fsrsSimulate":
+        "Scheduling, due dates, queues, card mod/usn, notes, presets, the undo stack. NOT "
+        "preserved (probe-verified; Anki's own simulator in the options screen does the "
+        "same): the simulator stores the FSRS memory states it computes (stability, "
+        "difficulty) in the data of the preset's reviewed cards, recomputed with the "
+        "simulated params; no undo entry, no mod/usn bump, so it does not sync. With FSRS "
+        "off nothing reads those states.",
+    "changeNoteType":
+        "Note ids, GUIDs, tags, and the scheduling, flags, suspension and deck of every card "
+        "that survives (a kept card may move to a new template ordinal). NOT preserved: the "
+        "content of unmapped fields, cards of removed templates (deleted with their "
+        "scheduling; their revlog rows stay in the database), and the collection schema "
+        "mark — the next sync is a full sync unless the change is undone first.",
 }
 
 DOCS_UPSTREAM = "https://foosoft.net/projects/anki-connect/"
@@ -667,6 +1083,9 @@ PLUS_ERROR_CODES = {
     # dispatcher-level, not raised by any action: the requested action name is
     # not served by this server at all (SPEC 25.2, revision 13)
     'unknown_action': False,
+    # --- test bench (rev 24) ---
+    'dev_tools_disabled': False,      # a devTools action while config key devTools is false
+    'timeout': True,                  # guiWebEval: the page did not answer within timeoutMs
 }
 
 # plusInfo 'errorCodes' (SPEC 25.1, revision 13 — round-3 field feedback ASK 1
@@ -678,7 +1097,9 @@ PLUS_ERROR_CODES = {
 PLUS_ERROR_CODE_DOCS = {
     'not_found': {'reachable': True, 'meaning':
         'A named thing does not exist: note, card, media file, IO notetype, output directory, '
-        'or an AnkiHub note that is not on AnkiHub / was deleted there.'},
+        'or an AnkiHub note that is not on AnkiHub / was deleted there; or the First Aid PDF '
+        '(firstAidPage: none chosen yet, or the chosen file is not there any more — call '
+        'firstAidPick).'},
     'invalid_param': {'reachable': True, 'meaning':
         'The request shape is wrong: the house "invalid parameter: <name>: <why>" family, plus '
         'argument-binding failures (missing required argument, unexpected keyword argument).'},
@@ -704,15 +1125,18 @@ PLUS_ERROR_CODE_DOCS = {
         "'warnings'."},
     'unsupported_format': {'reachable': True, 'meaning':
         'An image could not be loaded or re-encoded (corrupt file, or a format this Qt build '
-        'cannot write).'},
+        'cannot write); or firstAidPage cannot draw the First Aid PDF: this Anki has no PDF '
+        'reader (PyQt6.QtPdf), or the PDF is password-protected or not readable as a PDF.'},
     'io_error': {'reachable': False, 'meaning':
         'RESERVED — never raised. Disk read/write failures surface per item in stored[].error.'},
     'batch_reverted': {'reachable': True, 'meaning':
         'An atomic batch hit a hard error and was rolled back completely; a JSON report follows '
         'the message prefix. Nothing was written.'},
     'collection_unavailable': {'reachable': True, 'meaning':
-        'No collection is open (Anki is on the profile screen). RETRYABLE: the identical call '
-        'succeeds once a profile is open.'},
+        'No collection is open (Anki is on the profile screen); or, for firstAidPick and '
+        'restartAnki, Anki\'s main window is not up yet, so there is nowhere to show the file '
+        'dialog / nothing to close yet. RETRYABLE: the identical call succeeds once a profile '
+        'is open.'},
     'sync_in_progress': {'reachable': True, 'meaning':
         'A syncNow job is mid-flight and the backend holds the collection lock, so this action '
         'was refused rather than blocking Anki. RETRYABLE: poll syncStatus until job.state '
@@ -742,7 +1166,12 @@ PLUS_ERROR_CODE_DOCS = {
         'image, a crop that would drop every occlusion, a deck action aimed at the wrong deck '
         'kind (emptyFilteredDeck/rebuildFilteredDeck on a regular deck; createFilteredDeck '
         'under a filtered parent, or matching zero gatherable cards — nothing is created), '
-        'AnkiHub HTTP 400, note already on AnkiHub.'},
+        'AnkiHub HTTP 400, note already on AnkiHub, firstAidPick while its file dialog is '
+        'already open (answer that dialog first), and restartAnki off macOS (quit and reopen '
+        'Anki by hand there). Revision 24 (SPEC 38): assignDeckPreset on a filtered deck, an '
+        'ambiguous preset name, and changeNoteType refusals — notes spanning several note '
+        'types, an AnkiHub-managed note type without allowAnkiHubNotes=true, and a real run '
+        'without acceptFullSync=true (a schema change makes the next sync a full sync).'},
     'incompatible_ankihub_addon': {'reachable': True, 'meaning':
         'The AnkiHub add-on is missing, disabled, was not loaded this session, or has drifted '
         'from the version this bridge was tested against. The bridge is unusable either way.'},
@@ -756,12 +1185,21 @@ PLUS_ERROR_CODE_DOCS = {
     'unknown_action': {'reachable': True, 'meaning':
         'No action by that name is served here. Raised by the DISPATCHER, not by an action; see '
         'the prefixing boundary note. Check plusInfo.actions and upstream AnkiConnect docs.'},
+    # --- test bench (rev 24) ---
+    'dev_tools_disabled': {'reachable': True, 'meaning':
+        'guiWebEval, guiMenuAction, guiDialogAction, addonConfig with set, or addonSetEnabled '
+        "while config key devTools is false (its shipped value). Only the human can flip it, in "
+        "Tools > Add-ons > Agent Connect > Config; set apiKey too, since devTools lets anything "
+        'that reaches the port drive Anki.'},
+    'timeout': {'reachable': True, 'meaning':
+        'guiWebEval: the page did not answer (or its Promise did not settle) within timeoutMs. '
+        'RETRYABLE: a busy or still-loading page may answer next time.'},
 }
 
 # The one boundary rule a client cannot infer from a single response (SPEC 25,
 # revision 13): the '[code] ' prefix is NOT universal across this server.
 PLUS_ERROR_PREFIX_NOTE = (
-    "Prefixing boundary: errors from the 37 Agent Connect actions AND the dispatcher's unknown-action "
+    "Prefixing boundary: errors from the 70 Agent Connect actions AND the dispatcher's unknown-action "
     "error carry a '[code] ' prefix and populate the response's errorCode/retryable fields. "
     "EVERY OTHER error is passed through verbatim and UNPREFIXED, with errorCode: null and "
     "retryable: null — that is the ~90 UPSTREAM AnkiConnect actions, the dispatcher's api-key "
@@ -1034,6 +1472,84 @@ PLUS_RECIPES = [
                         "last card — an all-empty note keeps its first card, reported in "
                         "'protected' and post-checked in 'notesPreserved'."),
         'example': {'action': 'deleteEmptyCards', 'params': {'dryRun': True}},
+    },
+    {
+        'name': 'first aid pages',
+        'description': ("Pages of the user's OWN First Aid PDF for AnKing cards (SPEC 34): "
+                        "firstAidStatus first — problem null and file null means none is "
+                        "chosen yet, so call firstAidPick, which opens Anki's own file dialog "
+                        "for the HUMAN to choose it (a path is never sent in a request). Poll "
+                        "firstAidStatus until ready (the first time, each page's words are "
+                        "indexed once, in the background; progress goes 0..1). Then "
+                        "firstAidFind with the cards' #FirstAid tags (up to 100) gives each "
+                        "tag's {page, label} or null, and firstAidPage {page, tag} draws that "
+                        "page as a PNG with the topic's heading highlighted; turn up to 'near' "
+                        "pages either side with firstAidPage {page} alone. A problem "
+                        "('missing', 'scan', 'password') means choose another file; "
+                        "'unavailable' means this Anki can't read PDFs. The PDF never leaves "
+                        "the computer."),
+        'example': {'action': 'firstAidFind',
+                    'params': {'tags': ['#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma']}},
+    },
+    {
+        'name': 'restart and wait',
+        'description': ("Load add-on changes without a human (revision 23, SPEC 35; macOS). "
+                        "Call restartAnki and keep its pid. Then call plusInfo about once a "
+                        "second: connection refused while Anki is down is normal. When "
+                        "plusInfo answers with instance.pid different from that pid, the "
+                        "reopened Anki is up with the new add-on code loaded. Allow up to "
+                        "giveUpSecs. If plusInfo keeps answering with the OLD pid, Anki did "
+                        "not close: usually an Add window asking whether to discard unsaved "
+                        "input. Nothing reopens in that case. Before restarting, finish or sync "
+                        "local-only edits to AnkiHub-managed notes: the reopened profile runs "
+                        "every add-on's startup work again, AnkiHub's own sync included."),
+        'example': {'action': 'restartAnki', 'params': {}},
+    },
+    # --- test bench (rev 24) ---
+    {
+        'name': 'add-on test bench',
+        'description': ("Build and debug an Anki add-on without risking a real collection "
+                        "(SPEC 36): run a SANDBOX Anki (tools/anki_sandbox.py create/start, "
+                        "offline, its own base folder and port, devTools on) - never the "
+                        "user's own profile. Loop: guiScreenshot (a PNG path; look at it), "
+                        "addonErrors (exceptions attributed to add-on folders, plus add-ons "
+                        "that failed to import), guiWindows (a dialog in the way?), "
+                        "guiWebEval (inspect the reviewer DOM), guiDialogAction (dismiss "
+                        "it), then edit the code and 'anki_sandbox.py reload' (stop, "
+                        "re-copy, start, print addonErrors). agentLog shows every write "
+                        "this API made."),
+        'example': {'action': 'addonErrors', 'params': {'limit': 5}},
+    },
+    # --- doctor (rev 24) ---
+    {
+        'name': 'collection checkup',
+        'description': ("A mechanic's pass over a whole collection (SPEC 37): collectionOverview "
+                        "for the shape (sizes, decks, note types, presets), then "
+                        "collectionDoctor for findings, worst first. Each finding names its "
+                        "fix: an action plus params (in dry-run form where the action has one: "
+                        "run it, read the preview, repeat with dryRun=false) or a manualHint for "
+                        "a GUI-only step. Fix errors first (databaseIntegrity -> checkDatabase, "
+                        "which backs up first; missingMedia -> checkMedia dryRun), then warnings, "
+                        "then housekeeping (unusedMedia -> trashUnusedMedia, recoverable with "
+                        "restoreTrashedMedia; unusedTags -> clearUnusedTags). Re-run "
+                        "collectionDoctor at the end: fixed findings disappear, healthy=true "
+                        "means no errors or warnings remain."),
+        'example': {'action': 'collectionDoctor', 'params': {'sampleLimit': 10}},
+    },
+    # --- tuning (rev 24) ---
+    {
+        'name': 'tune workload',
+        'description': ("Answer 'what happens to my workload if I change retention?' "
+                        "(SPEC 38). deckPresetReport -> pick the preset and note its "
+                        "desiredRetention. fsrsSimulate with a few retentions, e.g. "
+                        "[0.85, 0.9, 0.95], then poll fsrsJobStatus until state is done. "
+                        "Present the tradeoff in plain numbers: average reviews and "
+                        "minutes per day, and memorizedAtEnd, per retention. Only on the "
+                        "user's explicit word: updateDeckPreset {set: {desiredRetention}} "
+                        "(dryRun=true first shows the diff). Never change a preset "
+                        "without that go-ahead."),
+        'example': {'action': 'fsrsSimulate',
+                    'params': {'presetName': 'Default', 'desiredRetention': [0.85, 0.9, 0.95]}},
     },
 ]
 
@@ -3134,6 +3650,9 @@ def _media_refs_in_field(media_regexps, text):
     backend extract_latex where needed (orphan scan only, SPEC 20).
     """
     files = []
+    if '<' not in text and '[' not in text:
+        # every media regexp needs one of the two (fast path, same result)
+        return files
     for reg in media_regexps:
         for match in re.finditer(reg, text):
             fname = match.group('fname')
@@ -3165,31 +3684,12 @@ def _cloze_numbers(col, field_values):
         anki.notes_pb2.Note(fields=list(field_values))))
 
 
-def check_deck_integrity(col, deck_name, include_orphan_media=False,
-                         orphan_media_limit=ORPHAN_MEDIA_DEFAULT_LIMIT):
-    if not isinstance(deck_name, str) or not deck_name:
-        raise PlusError('invalid_param', 'invalid parameter: deckName: string required')
-    if not isinstance(include_orphan_media, bool):
-        raise PlusError('invalid_param', 'invalid parameter: includeOrphanMedia: boolean required')
-    if isinstance(orphan_media_limit, bool) or not isinstance(orphan_media_limit, int) \
-            or orphan_media_limit < 0:
-        raise PlusError('invalid_param', 'invalid parameter: orphanMediaLimit: int >= 0 required')
-    did = col.decks.id_for_name(deck_name)
-    if did is None:
-        raise PlusError('deck_not_found', 'deck was not found: {}'.format(deck_name))
-
-    # scope: notes with ANY card homed in the deck or its subdecks (odid =
-    # home deck for cards currently in a filtered deck — same semantics as
-    # queryRevlog's deck filter). Read-only note/card location selects.
-    dids = sorted(set(col.decks.deck_and_child_ids(did)))
-    nids = col.db.list(
-        'select distinct nid from cards where (case when odid != 0 then odid '
-        'else did end) in ({}) order by nid'.format(','.join('?' * len(dids))),
-        *dids)
-
-    mediaFiles = _media_dir_files(col)
+def _integrity_scan(col, nids, mediaFiles):
+    """The four note-level audits of SPEC 20 over the given note ids:
+    (missingMedia, unbalancedCloze, clozeCardMismatch, clozeNotesWithoutCloze).
+    Shared by checkDeckIntegrity (deck scope) and the SPEC 37 collection
+    doctor (any scope). Read-only note/card selects."""
     modelCache = {}  # mid -> (fieldNames, isCloze) ; None for a missing model
-
     missingMedia = []
     unbalancedCloze = []
     clozeNotes = []  # (nid, expectedOrds)
@@ -3261,6 +3761,113 @@ def check_deck_integrity(col, deck_name, include_orphan_media=False,
                 clozeCardMismatch.append({'noteId': nid,
                                           'expectedOrds': expectedOrds,
                                           'actualOrds': actualOrds})
+    return missingMedia, unbalancedCloze, clozeCardMismatch, clozeNotesWithoutCloze
+
+
+def _unused_media_names(col, mediaFiles):
+    """Sorted media-folder names no note field and no notetype template/CSS
+    references (SPEC 20's orphan rule, shared with SPEC 37). COLLECTION-WIDE
+    by nature. Leading-underscore files (static-use convention) and dotfiles
+    are never reported."""
+    referenced = set()
+    svgByMid = {}
+    for mid, flds in col.db.all('select mid, flds from notes'):
+        svg = svgByMid.get(mid)
+        if svg is None:
+            model = col.models.get(mid)
+            svg = svgByMid[mid] = bool(model.get('latexsvg', False)) if model else False
+        for value in flds.split('\x1f'):
+            if any(marker in value for marker in _LATEX_MARKERS):
+                # pure backend text transform (verified: writes nothing):
+                # maps latex tags to their generated image filenames so a
+                # rendered latex png is never reported as an orphan — the
+                # exact transform files_in_str applies, minus its
+                # image-generation side effect
+                value = col._backend.extract_latex(
+                    text=value, svg=svg, expand_clozes=True).text
+            for fname in _media_refs_in_field(col.media.regexps, value):
+                referenced.add(_nfc(fname))
+    for model in col.models.all():
+        # template/CSS-referenced static media, via anki's own extractor
+        for fname in col.media.extract_static_media_files(model['id']):
+            referenced.add(_nfc(fname))
+    # leading-underscore files are static-use by Anki convention (never
+    # reported unused by Anki's own media check); dotfiles are junk like
+    # .DS_Store, not media
+    candidates = [fname for fname in mediaFiles - referenced
+                  if not fname.startswith('_') and not fname.startswith('.')]
+    # Safety net (rev 24 review): the strict regex pass above misses
+    # references Anki's own media check counts as used (HTML-escaped names,
+    # case differences on a case-insensitive disk, <video>/data-src, tags
+    # split across lines). A name that appears ANYWHERE in note fields,
+    # templates or CSS, loosely matched, is treated as used: erring toward
+    # "used" can only leave a stray file behind, never break a card.
+    mentioned = _loosely_mentioned(col, candidates)
+    return sorted(fname for fname in candidates if fname not in mentioned)
+
+
+# a filename-shaped token: no quote/bracket/space/separator chars, ending in
+# a dotted extension (the split also drops path prefixes such as a/b/x.png)
+_LOOSE_TOKEN = re.compile(
+    r'[^\s"\'<>=()\[\]:,;\x1f/\\]+\.[^\W_]{1,8}(?![^\W_])')
+
+
+def _loose(text):
+    return unicodedata.normalize(
+        'NFC', html.unescape(urllib.parse.unquote(text))).casefold()
+
+
+def _loosely_mentioned(col, candidates):
+    """Subset of `candidates` whose loosely-normalized name (URL-unquoted,
+    HTML-unescaped, NFC, casefolded) occurs in any note field, template or
+    CSS: as a whole filename token, or as a plain substring when the name
+    has characters the token pattern can't carry (spaces, brackets)."""
+    if not candidates:
+        return set()
+    chunks = [flds for (flds,) in col.db.execute('select flds from notes')]
+    for model in col.models.all():
+        chunks.append(model.get('css') or '')
+        for tmpl in model.get('tmpls') or []:
+            chunks.append(tmpl.get('qfmt') or '')
+            chunks.append(tmpl.get('afmt') or '')
+    text = _loose('\x1f'.join(chunks))
+    tokens = set(_LOOSE_TOKEN.findall(text))
+    hit = set()
+    for name in candidates:
+        key = _loose(name)
+        if _LOOSE_TOKEN.fullmatch(key):
+            if key in tokens:
+                hit.add(name)
+        elif key in text:
+            hit.add(name)
+    return hit
+
+
+def check_deck_integrity(col, deck_name, include_orphan_media=False,
+                         orphan_media_limit=ORPHAN_MEDIA_DEFAULT_LIMIT):
+    if not isinstance(deck_name, str) or not deck_name:
+        raise PlusError('invalid_param', 'invalid parameter: deckName: string required')
+    if not isinstance(include_orphan_media, bool):
+        raise PlusError('invalid_param', 'invalid parameter: includeOrphanMedia: boolean required')
+    if isinstance(orphan_media_limit, bool) or not isinstance(orphan_media_limit, int) \
+            or orphan_media_limit < 0:
+        raise PlusError('invalid_param', 'invalid parameter: orphanMediaLimit: int >= 0 required')
+    did = col.decks.id_for_name(deck_name)
+    if did is None:
+        raise PlusError('deck_not_found', 'deck was not found: {}'.format(deck_name))
+
+    # scope: notes with ANY card homed in the deck or its subdecks (odid =
+    # home deck for cards currently in a filtered deck — same semantics as
+    # queryRevlog's deck filter). Read-only note/card location selects.
+    dids = sorted(set(col.decks.deck_and_child_ids(did)))
+    nids = col.db.list(
+        'select distinct nid from cards where (case when odid != 0 then odid '
+        'else did end) in ({}) order by nid'.format(','.join('?' * len(dids))),
+        *dids)
+
+    mediaFiles = _media_dir_files(col)
+    missingMedia, unbalancedCloze, clozeCardMismatch, clozeNotesWithoutCloze = \
+        _integrity_scan(col, nids, mediaFiles)
 
     orphanMedia = None
     orphanMediaCount = None
@@ -3269,31 +3876,7 @@ def check_deck_integrity(col, deck_name, include_orphan_media=False,
         # COLLECTION-WIDE by nature: a file unreferenced by this deck may be
         # used by any other note or notetype template, so orphan status can
         # only be decided against every reference in the collection.
-        referenced = set()
-        for mid, flds in col.db.all('select mid, flds from notes'):
-            model = col.models.get(mid)
-            svg = bool(model.get('latexsvg', False)) if model else False
-            for value in flds.split('\x1f'):
-                if any(marker in value for marker in _LATEX_MARKERS):
-                    # pure backend text transform (verified: writes nothing):
-                    # maps latex tags to their generated image filenames so a
-                    # rendered latex png is never reported as an orphan — the
-                    # exact transform files_in_str applies, minus its
-                    # image-generation side effect
-                    value = col._backend.extract_latex(
-                        text=value, svg=svg, expand_clozes=True).text
-                for fname in _media_refs_in_field(col.media.regexps, value):
-                    referenced.add(_nfc(fname))
-        for model in col.models.all():
-            # template/CSS-referenced static media, via anki's own extractor
-            for fname in col.media.extract_static_media_files(model['id']):
-                referenced.add(_nfc(fname))
-        # leading-underscore files are static-use by Anki convention (never
-        # reported unused by Anki's own media check); dotfiles are junk like
-        # .DS_Store, not media
-        orphanMedia = sorted(
-            fname for fname in mediaFiles - referenced
-            if not fname.startswith('_') and not fname.startswith('.'))
+        orphanMedia = _unused_media_names(col, mediaFiles)
         # revision 12 (round-3 field feedback): the uncapped array measured
         # 1,659,713 B / 37,243 entries on a real collection and, sitting beside
         # four DECK-scoped arrays, read as "this deck has 37,243 orphans". The
@@ -3996,6 +4579,8 @@ FILTERED_DECK_ORDERS = {
     'reverseAdded': 7,
     'retrievabilityAscending': 8,
     'retrievabilityDescending': 9,
+    # Anki 26.9 added an 11th order (label 'Relative overdueness').
+    'relativeOverdueness': 10,
 }
 _FILTERED_DECK_ORDER_NAMES = {v: k for k, v in FILTERED_DECK_ORDERS.items()}
 # SearchTerm.limit is an unsigned 32-bit proto field: 2**32 raises a raw
@@ -4046,6 +4631,17 @@ def _validate_filter_term(col, search_query, limit, order, prefix, default_order
         raise PlusError('invalid_param',
                         'invalid parameter: {}order: one of {} required'.format(
                             prefix, sorted(FILTERED_DECK_ORDERS)))
+    try:
+        offered = len(col.sched.filtered_deck_order_labels())
+    except Exception:
+        offered = len(FILTERED_DECK_ORDERS)
+    if FILTERED_DECK_ORDERS[order] >= offered:
+        # e.g. relativeOverdueness on Anki < 26.9: the open proto would
+        # store an order this Anki cannot sort by.
+        raise PlusError('invalid_param',
+                        'invalid parameter: {}order: {} needs a newer Anki '
+                        '(this one offers {} orders)'.format(
+                            prefix, order, offered))
     return normalized, limit, FILTERED_DECK_ORDERS[order], order
 
 
@@ -4899,3 +5495,55 @@ def ankihub_missing_params(param_names, function_name):
     param_names, sorted. Non-empty means the installed add-on's signature
     drifted from the tested version -> INCOMPATIBLE_ANKIHUB_ADDON."""
     return sorted(set(ANKIHUB_REQUIRED_SIGNATURES[function_name]) - set(param_names))
+
+
+#
+# SPEC 34 — First Aid pages from the user's own PDF (revision 21). The page
+# finding and drawing live in firstaid.py (ported from UBridge); these are
+# the request rules, so they raise the house PlusError like every action.
+#
+
+FIRST_AID_CONFIG_KEY = 'first_aid_pdf'  # UBridge's key name, kept on purpose (SPEC 34.1)
+FIRST_AID_INDEX_FILE = 'first_aid_index.json'  # in the add-on's user_files, never the repo
+FIRST_AID_MAX_TAGS = 100  # firstAidFind: tags per call
+FIRST_AID_NO_WINDOW_MESSAGE = ("Anki's main window is not open yet, so there is nowhere to show "
+                               "the file dialog - try again once Anki has started")
+FIRST_AID_DIALOG_TITLE = 'Agent Connect: choose your First Aid PDF'
+
+
+def validate_first_aid_tags(tags):
+    """firstAidFind's tags: a list of at most FIRST_AID_MAX_TAGS strings.
+    Strings that are not First Aid topic tags are not an error — they map
+    to null in the reply."""
+    if not isinstance(tags, list):
+        raise PlusError('invalid_param', 'invalid parameter: tags: list required')
+    if len(tags) > FIRST_AID_MAX_TAGS:
+        raise PlusError('invalid_param',
+                        'invalid parameter: tags: at most {} tags per call (got {}) - '
+                        'split the list'.format(FIRST_AID_MAX_TAGS, len(tags)))
+    if not all(isinstance(tag, str) for tag in tags):
+        raise PlusError('invalid_param', 'invalid parameter: tags: strings required')
+    return tags
+
+
+def validate_first_aid_page(page):
+    """firstAidPage's page: an int (its range is checked against the PDF)."""
+    if isinstance(page, bool) or not isinstance(page, int):
+        raise PlusError('invalid_param', 'invalid parameter: page: integer required')
+    return page
+
+
+def validate_first_aid_tag(tag):
+    """firstAidPage's optional tag: a string or null."""
+    if tag is not None and not isinstance(tag, str):
+        raise PlusError('invalid_param', 'invalid parameter: tag: string or null required')
+    return tag
+
+
+def first_aid_page_range_error(page_count):
+    """The [invalid_param] for a page the PDF does not have."""
+    if page_count <= 0:
+        return PlusError('invalid_param', 'invalid parameter: page: the First Aid PDF has no pages')
+    return PlusError('invalid_param',
+                     'invalid parameter: page: integer 0-{} required (the First Aid PDF has '
+                     '{} pages)'.format(page_count - 1, page_count))

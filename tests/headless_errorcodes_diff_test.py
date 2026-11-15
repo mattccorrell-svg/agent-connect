@@ -10,6 +10,7 @@
 # Support/Anki2/. ZERO NETWORK by construction AND by enforcement (socket
 # guard installed before anki loads; the suite fails on any attempt).
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import json
@@ -140,6 +141,9 @@ def test1_error_code_vocabulary():
         # is now the one non-action error carrying a code, so this closed-set
         # lock grows by exactly one member.
         "unknown_action": False,
+        # revision 24 (SPEC 36, test bench): the devTools gate and
+        # guiWebEval's deadline
+        "dev_tools_disabled": False, "timeout": True,
     }
     assert core.PLUS_ERROR_CODES == expected, core.PLUS_ERROR_CODES
 
@@ -709,7 +713,7 @@ def test12_plusinfo_returns_and_error_codes():
     # (36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion)
     assert set(pkg_core.PLUS_ACTION_RETURNS) == set(pkg_core.PLUS_ACTIONS), \
         sorted(set(pkg_core.PLUS_ACTION_RETURNS) ^ set(pkg_core.PLUS_ACTIONS))
-    assert len(pkg_core.PLUS_ACTIONS) == 37, len(pkg_core.PLUS_ACTIONS)
+    assert len(pkg_core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(pkg_core.PLUS_ACTIONS)
     for name in pkg_core.PLUS_ACTIONS:
         entry = info["actionDocs"][name]
         # revision 18: side-effectful actions carry a fourth key, 'preserves'
@@ -762,7 +766,8 @@ def test12_plusinfo_returns_and_error_codes():
     retryable_reachable = sorted(c for c, e in codes.items()
                                  if e["retryable"] and e["reachable"])
     assert retryable_reachable == ["collection_unavailable", "network_error",
-                                   "rate_limited", "sync_in_progress"], retryable_reachable
+                                   "rate_limited", "sync_in_progress",
+                                   "timeout"], retryable_reachable  # rev 24: guiWebEval
 
     # (iii) the prefixing-boundary note, and the two new recipes
     note = info["errorPrefixNote"]

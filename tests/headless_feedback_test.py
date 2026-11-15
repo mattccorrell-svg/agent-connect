@@ -11,6 +11,7 @@
 # Support/Anki2/. ZERO NETWORK by construction AND by enforcement (socket
 # guard installed before anki loads; the suite fails on any attempt).
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import json
@@ -589,10 +590,10 @@ def test7_plus_info_action_docs():
     #   getEmptyCards, deleteEmptyCards
     # + revision-19 SPEC 32: createFilteredDeck, rebuildFilteredDeck
     # + revision-20 SPEC 33: ankihubStageOptionalTagSuggestion)
-    assert len(core.PLUS_ACTIONS) == 37, core.PLUS_ACTIONS
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, core.PLUS_ACTIONS
     assert set(docs) == set(core.PLUS_ACTIONS), \
         sorted(set(docs) ^ set(core.PLUS_ACTIONS))
-    assert len(docs) == 37, len(docs)
+    assert len(docs) == EXPECTED.ACTIONS, len(docs)
 
     # summary non-empty for EVERY action; params never leak 'self'
     for name in core.PLUS_ACTIONS:

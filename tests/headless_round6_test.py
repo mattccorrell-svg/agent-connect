@@ -13,6 +13,7 @@
 #
 # Uses a FRESH scratch collection; never touches ~/Library/Application Support/Anki2/.
 
+import _suite_expected as EXPECTED
 import importlib
 import importlib.util
 import os
@@ -527,20 +528,23 @@ def test10_lockstep_and_wrappers():
         assert core.PLUS_ACTION_RETURNS[name].startswith("{"), name
         assert core.PLUS_ACTION_PRESERVES[name].strip(), name
     # 36 -> 37: revision-20 SPEC 33 adds ankihubStageOptionalTagSuggestion
-    assert len(core.PLUS_ACTIONS) == 37, len(core.PLUS_ACTIONS)
+    # 37 -> 41: revision-21 SPEC 34 adds the four First Aid actions
+    assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS, len(core.PLUS_ACTIONS)
     assert core.PLUS_ACTIONS[-1] == "plusInfo"
     assert core.UNDO_CREATE_FILTERED == "Agent Connect: Create Filtered Deck"
     assert core.UNDO_REBUILD_FILTERED == "Agent Connect: Rebuild Filtered Deck"
-    assert "37 Plus actions" in core.PLUS_ERROR_PREFIX_NOTE
-    assert core.PLUS_VERSION == "1.5.0" and core.PLUS_SPEC_REVISION == 20
+    assert ("%d Agent Connect actions" % EXPECTED.ACTIONS) in core.PLUS_ERROR_PREFIX_NOTE
+    assert core.PLUS_VERSION == EXPECTED.VERSION and core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION
     # order vocabulary is the probe-pinned label list, index == enum
     assert core.FILTERED_DECK_ORDERS == {
         "oldestReviewedFirst": 0, "random": 1, "intervalsAscending": 2,
         "intervalsDescending": 3, "lapses": 4, "added": 5, "due": 6,
         "reverseAdded": 7, "retrievabilityAscending": 8,
-        "retrievabilityDescending": 9}
+        "retrievabilityDescending": 9, "relativeOverdueness": 10}
     labels = col.sched.filtered_deck_order_labels()
-    assert len(labels) == 10, labels
+    # Anki 26.9 added the 11th label ("Relative overdueness"); older
+    # Anki has 10 -- the enum must cover every label this Anki offers.
+    assert len(labels) <= len(core.FILTERED_DECK_ORDERS), labels
     # the lifecycle recipe names both new actions and keeps the export story
     safe = next(r for r in core.PLUS_RECIPES if r["name"] == "safe deck export")
     for token in ("createFilteredDeck", "rebuildFilteredDeck",
@@ -588,17 +592,17 @@ def test10_lockstep_and_wrappers():
         readme = fh.read()
     for name in ("createFilteredDeck", "rebuildFilteredDeck"):
         assert "`%s`" % name in readme, name
-    assert "**37 new actions**" in readme
+    assert ("**%d new actions**" % EXPECTED.ACTIONS) in readme
     with open(os.path.join(REPO, "SPEC.md"), encoding="utf-8") as fh:
         spec_text = fh.read()
-    assert "Version: 1.5.0 (spec revision 20" in spec_text[:4000]
+    assert "Version: %s (spec revision %d" % (EXPECTED.VERSION, EXPECTED.SPEC_REVISION) in spec_text[:4000]
     assert "## 32. Filtered-deck build" in spec_text
     with open(os.path.join(REPO, "skills", "anki-bulk-cards", "SKILL.md"),
               encoding="utf-8") as fh:
         skill_text = fh.read()
-    assert "37 Plus actions" in skill_text, \
+    assert ("%d Agent Connect actions" % EXPECTED.ACTIONS) in skill_text, \
         "SKILL.md action count drifted from the code"
-    assert "36 Plus actions" not in skill_text
+    assert "37 Agent Connect actions" not in skill_text
 
 
 run("1 create: dry/real parity, exclusions, undo round trip",

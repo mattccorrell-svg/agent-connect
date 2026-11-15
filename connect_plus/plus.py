@@ -14,12 +14,15 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
+import base64
+import difflib
 import functools
 import importlib
 import inspect
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -29,7 +32,8 @@ import anki.errors
 import anki.notes
 import aqt.gui_hooks
 
-from . import core, util
+from . import core, firstaid, mechanic, tuning, util
+from . import devtools  # test bench (rev 24, SPEC 36)
 
 
 def _signature_string(method):
@@ -236,6 +240,42 @@ def plus_api(guard_sync=True):
                 raise core.PlusError('internal', str(e)) from e
         return util.api()(wrapper)
     return decorator
+
+
+# restartAnki (SPEC 35). The helper is a tiny shell process started BEFORE
+# Anki closes: it waits for this pid to exit and only then reopens the app, so
+# the new Anki never meets the old one's single-instance check or its port.
+RESTART_CLOSE_DELAY_MS = 500   # lets the HTTP answer go out before the window closes
+RESTART_GIVE_UP_SECS = 90      # a human may be answering a discard prompt meanwhile
+RESTART_BUNDLE_ID = 'net.ankiweb.anki'
+RESTART_HELPER_SCRIPT = (
+    'pid=$1; secs=$2; shift 2; n=0; '
+    'while kill -0 "$pid" 2>/dev/null; do '
+    'n=$((n+1)); [ "$n" -gt $((secs*4)) ] && exit 1; sleep 0.25; done; '
+    'sleep 1; exec "$@"')
+RESTART_NOT_MACOS_MESSAGE = ('restartAnki only knows how to reopen Anki on macOS so far - '
+                             'quit and reopen Anki by hand')
+RESTART_NO_WINDOW_MESSAGE = ("Anki's main window is not up yet, so there is nothing to "
+                             "restart - retry in a moment")
+# plusInfo 'instance': when this add-on loaded, about when Anki started
+_LOADED_MS = int(time.time() * 1000)
+
+
+def _restart_relaunch_target(executable):
+    """{'app': path} for the OUTERMOST .app bundle holding executable, else
+    {'bundleId': ...}. Outermost, because the Python framework bundled inside
+    Anki.app can carry a nested Python.app of its own."""
+    parts = os.path.realpath(executable).split(os.sep)
+    for i, part in enumerate(parts):
+        if part.endswith('.app'):
+            return {'app': os.sep.join(parts[:i + 1])}
+    return {'bundleId': RESTART_BUNDLE_ID}
+
+
+def _restart_open_argv(relaunch):
+    if 'app' in relaunch:
+        return ['/usr/bin/open', relaunch['app']]
+    return ['/usr/bin/open', '-b', relaunch['bundleId']]
 
 
 def _reap_stale_sync_job(job):
@@ -1384,11 +1424,364 @@ class PlusMixin:
                 'undoEntry': tagReport['undoEntry']}
 
 
+    #
+    # SPEC 34 — First Aid pages from the user's own PDF (revision 21, ported
+    # from UBridge). firstaid.py finds and draws the pages; these wrappers
+    # hold the parts that need Anki: the config key, the add-on's user_files
+    # folder, the collection's tag list, and the file dialog. The PDF's path
+    # comes ONLY from config, which only firstAidPick's dialog (or the user,
+    # in Anki's config editor) sets — no request parameter is ever a path.
+    # All four keep the default sync guard: nothing here is needed to watch
+    # or drive a sync.
+    #
+
+    def _plusFirstAidIndexPath(self):
+        """The page-text index, in the add-on's own user_files (Anki keeps
+        that folder across add-on updates; .gitignore keeps it out of the
+        repo). Never sent anywhere."""
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            'user_files', core.FIRST_AID_INDEX_FILE)
+
+
+    def _plusFirstAidPath(self):
+        """The chosen PDF's path from config; '' for none (or a hand-edited
+        non-string value)."""
+        try:
+            path = util.setting(core.FIRST_AID_CONFIG_KEY)
+        except Exception:
+            return ''
+        return path if isinstance(path, str) else ''
+
+
+    def _plusFirstAidSavePath(self, path):
+        """Save the chosen path as config key 'first_aid_pdf'. Writes back
+        the user's SAVED keys plus this one — not getConfig's merged view,
+        which would store every shipped default as if the user had chosen
+        it and flip plusInfo's effectiveConfig sources (SPEC 31.3)."""
+        manager = util.aqt.mw.addonManager
+        stored = manager.addonMeta(manager.addonFromModule(__name__)).get('config')
+        stored = dict(stored) if isinstance(stored, dict) else {}
+        stored[core.FIRST_AID_CONFIG_KEY] = path
+        manager.writeConfig(__name__, stored)
+
+
+    def _plusFirstAidStatus(self):
+        path = self._plusFirstAidPath()
+        return firstaid.status_of(path, firstaid.current(path, self._plusFirstAidIndexPath()))
+
+
+    @plus_api()
+    def firstAidStatus(self):
+        return self._plusFirstAidStatus()
+
+
+    # Main thread (every handler is, SPEC 3.1) and modal: the dialog's own
+    # event loop keeps the server's QTimer ticking, so OTHER requests are
+    # answered while it is open (SPEC 34.3). This handler holds no
+    # collection state across the dialog; the flag below refuses a second
+    # pick instead of stacking dialogs.
+    @plus_api()
+    def firstAidPick(self):
+        if not firstaid.available():
+            return self._plusFirstAidStatus()  # nothing to choose a PDF for
+        if getattr(self, '_plusFirstAidPicking', False):
+            raise core.PlusError('validation_error',
+                                 'a First Aid PDF dialog is already open in Anki - '
+                                 'choose a file there or cancel it first')
+        mw = util.aqt.mw
+        if mw is None:
+            # Anki is still starting (or this is not Anki): no window to show
+            # a dialog over, and Qt would abort the process trying
+            raise core.PlusError('collection_unavailable', core.FIRST_AID_NO_WINDOW_MESSAGE)
+        from aqt.qt import QFileDialog
+
+        old = self._plusFirstAidPath()
+        if old and os.path.isfile(old):
+            start = old
+        elif old and os.path.isdir(os.path.dirname(old)):
+            start = os.path.dirname(old)
+        else:
+            start = os.path.expanduser('~')
+        self._plusFirstAidPicking = True
+        try:
+            # over the browser that asked, as UBridge's gear does
+            mw.raise_()
+            mw.activateWindow()
+            path, _ = QFileDialog.getOpenFileName(
+                mw, core.FIRST_AID_DIALOG_TITLE, start, 'PDF (*.pdf)')
+        finally:
+            self._plusFirstAidPicking = False
+        if not path:
+            return {'cancelled': True}
+        self._plusFirstAidSavePath(path)
+        return self._plusFirstAidStatus()  # starts indexing the new PDF
+
+
+    @plus_api()
+    def firstAidFind(self, tags):
+        tags = core.validate_first_aid_tags(tags)
+        path = self._plusFirstAidPath()
+        fa = firstaid.current(path, self._plusFirstAidIndexPath())
+        status = firstaid.status_of(path, fa)
+        pages = {}
+        if status['ready']:
+            # the collection's own tags, read once per PDF for AnKing's order
+            pages = fa.pages_for(tags, lambda: self.collection().tags.all())
+        return {'ready': status['ready'], 'progress': status['progress'],
+                'near': firstaid.NEAR, 'pageCount': status['pageCount'],
+                'pages': pages}
+
+
+    @plus_api()
+    def firstAidPage(self, page, tag=None):
+        page = core.validate_first_aid_page(page)
+        tag = core.validate_first_aid_tag(tag)
+        if not firstaid.available():
+            raise core.PlusError('unsupported_format',
+                                 "this Anki can't read PDFs (PyQt6.QtPdf is not available)")
+        path = self._plusFirstAidPath()
+        if not path:
+            raise core.PlusError('not_found',
+                                 'no First Aid PDF is chosen yet - call firstAidPick')
+        # index=False: drawing a page starts no indexing (read-only)
+        fa = firstaid.current(path, self._plusFirstAidIndexPath(), index=False)
+        if fa is None:
+            raise core.PlusError('not_found',
+                                 'the First Aid PDF is not there any more: {} - call '
+                                 'firstAidPick'.format(os.path.basename(path)))
+        chain = firstaid.topic_of(tag) if tag else None
+        try:
+            png, label, pageCount = fa.render(page, firstaid.headings_of(chain) if chain else [])
+        except firstaid.PageOutOfRange as e:
+            raise core.first_aid_page_range_error(e.page_count) from None
+        except firstaid.PdfProblem as e:
+            if e.problem == firstaid.MISSING:
+                raise core.PlusError('not_found',
+                                     'the First Aid PDF is not there any more: {} - call '
+                                     'firstAidPick'.format(os.path.basename(path))) from None
+            raise core.PlusError('unsupported_format', str(e)) from None
+        return {'type': 'image/png', 'data': base64.b64encode(png).decode('ascii'),
+                'page': page, 'label': label, 'pageCount': pageCount}
+
+
+    # guard_sync stays on: quitting mid-syncNow would cut the sync off, so a
+    # running job refuses with the retryable [sync_in_progress] (SPEC 25.2)
+    @plus_api()
+    def restartAnki(self, syncOnClose=False, dryRun=False):
+        if not isinstance(syncOnClose, bool):
+            raise core.PlusError('invalid_param', 'invalid parameter: syncOnClose: boolean required')
+        if not isinstance(dryRun, bool):
+            raise core.PlusError('invalid_param', 'invalid parameter: dryRun: boolean required')
+        if sys.platform != 'darwin':
+            raise core.PlusError('validation_error', RESTART_NOT_MACOS_MESSAGE)
+        mw = util.aqt.mw
+        if mw is None:
+            raise core.PlusError('collection_unavailable', RESTART_NO_WINDOW_MESSAGE)
+        if getattr(self, '_plusRestart', None) is not None:
+            return {'scheduled': False, 'reason': 'already_scheduled', 'pid': os.getpid()}
+
+        relaunch = _restart_relaunch_target(sys.executable)
+        # on the profile screen there is no profile to read the setting from
+        reopenSyncs = bool(mw.col is not None and mw.pm.auto_syncing_enabled()
+                           and mw.pm.sync_auth() is not None)
+        if dryRun:
+            return {'dryRun': True, 'wouldRestart': True, 'pid': os.getpid(),
+                    'relaunch': relaunch, 'syncOnClose': syncOnClose,
+                    'reopenSyncs': reopenSyncs, 'giveUpSecs': RESTART_GIVE_UP_SECS}
+
+        argv = (['/bin/sh', '-c', RESTART_HELPER_SCRIPT, 'agent-connect-restart',
+                 str(os.getpid()), str(RESTART_GIVE_UP_SECS)]
+                + _restart_open_argv(relaunch))
+        try:
+            helper = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, close_fds=True,
+                                      start_new_session=True)
+        except OSError as e:
+            # nothing is closed yet: Anki carries on as if never asked
+            raise core.PlusError('internal', 'could not start the helper that reopens '
+                                 'Anki, so Anki was not closed: {}'.format(e)) from e
+        self._plusRestart = {'helper': helper, 'syncOnClose': syncOnClose}
+        from aqt.qt import QTimer
+        QTimer.singleShot(RESTART_CLOSE_DELAY_MS, self._plusRestartClose)
+        # still running once the helper has given up = the quit was cancelled
+        QTimer.singleShot((RESTART_GIVE_UP_SECS + 5) * 1000, self._plusRestartAbandoned)
+        return {'scheduled': True, 'pid': os.getpid(), 'relaunch': relaunch,
+                'syncOnClose': syncOnClose, 'reopenSyncs': reopenSyncs,
+                'closeInMs': RESTART_CLOSE_DELAY_MS, 'giveUpSecs': RESTART_GIVE_UP_SECS}
+
+
+    def _plusRestartClose(self):
+        mw = util.aqt.mw
+        if mw is None or getattr(self, '_plusRestart', None) is None:
+            return
+        if not self._plusRestart['syncOnClose']:
+            # aqt asks mw.can_auto_sync() on the way out; an instance attribute
+            # shadows the method for this quit only (_plusRestartAbandoned
+            # removes it again if the human cancels the quit)
+            mw.can_auto_sync = lambda: False
+        mw.close()  # Anki's own quit path, as if the human closed the window
+
+
+    def _plusRestartAbandoned(self):
+        pending = getattr(self, '_plusRestart', None)
+        if pending is None:
+            return
+        self._plusRestart = None
+        mw = util.aqt.mw
+        if mw is not None:
+            mw.__dict__.pop('can_auto_sync', None)
+        pending['helper'].poll()  # reap the helper, which gave up by now
+
+    def _plusInfoHeader(self):
+        return {
+            'name': 'Agent Connect',
+            'version': core.PLUS_VERSION,
+            'specRevision': core.PLUS_SPEC_REVISION,
+            'apiVersion': util.setting('apiVersion'),
+        }
+
+    def _plusInfoBrief(self):
+        info = self._plusInfoHeader()
+        info['detail'] = 'brief'
+        info['actions'] = {name: core.brief_summary(
+            core.PLUS_ACTION_SUMMARIES.get(name, ''))
+            for name in core.PLUS_ACTIONS}
+        info['recipes'] = [recipe['name'] for recipe in core.PLUS_RECIPES]
+        info['effectiveConfig'] = self.plusInfo()['effectiveConfig']
+        info['instance'] = {'pid': os.getpid(), 'loadedMs': _LOADED_MS}
+        info['next'] = core.PLUS_INFO_BRIEF_NEXT
+        return info
+
+    def _plusInfoFor(self, actions):
+        if isinstance(actions, str):
+            actions = [actions]
+        if not isinstance(actions, list) or not actions or not all(
+                isinstance(name, str) for name in actions):
+            raise core.PlusError(
+                'invalid_param',
+                'invalid parameter: actions: non-empty list of action '
+                'names required')
+        full = self.plusInfo()
+        docs, upstream, unknown = {}, {}, []
+        for name in actions:
+            if name in full['actionDocs']:
+                docs[name] = full['actionDocs'][name]
+                continue
+            method = getattr(self, name, None)
+            if callable(method) and getattr(method, 'api', False):
+                # an upstream AnkiConnect action: signature only, the
+                # upstream docs carry the rest
+                upstream[name] = {'params': _signature_string(method),
+                                  'docs': core.DOCS_UPSTREAM}
+            else:
+                unknown.append(name)
+        if unknown:
+            hints = {name: difflib.get_close_matches(
+                name, core.PLUS_ACTIONS, n=3, cutoff=0.5) for name in unknown}
+            raise core.PlusError(
+                'invalid_param',
+                'invalid parameter: actions: unknown {} (close matches: {})'
+                .format(unknown, hints))
+        wanted = set(docs) | set(upstream)
+        info = self._plusInfoHeader()
+        info['actionDocs'] = docs
+        if upstream:
+            info['upstreamActions'] = upstream
+        # every code's retryable flag is tiny; the long meanings stay in
+        # the full payload
+        info['errorCodes'] = {code: {'retryable': retryable}
+                              for code, retryable in
+                              core.PLUS_ERROR_CODES.items()}
+        info['errorPrefixNote'] = core.PLUS_ERROR_PREFIX_NOTE
+        info['recipes'] = [dict(recipe) for recipe in core.PLUS_RECIPES
+                           if any(name in recipe['description']
+                                  or name in json.dumps(recipe.get('example'))
+                                  for name in wanted)]
+        return info
+
+    #
+    # Collection doctor (SPEC 37, rev 24): logic in mechanic.py
+    #
+
+    @plus_api()
+    def collectionOverview(self, limit=50):
+        return mechanic.collection_overview(self.collection(), limit=limit)
+
+
+    @plus_api()
+    def collectionDoctor(self, deckName=None, checks=None, sampleLimit=20):
+        return mechanic.collection_doctor(self.collection(), deck_name=deckName,
+                                          checks=checks, sample_limit=sampleLimit)
+
+
+    @plus_api()
+    def findDuplicateNotes(self, fieldName, search='', tagDuplicates=False, limit=100,
+                           dryRun=False, undoLabel=None):
+        return mechanic.find_duplicate_notes(self.collection(), fieldName, search=search,
+                                             tag_duplicates=tagDuplicates, limit=limit,
+                                             dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def leechReport(self, deckName=None, minLapses=None, limit=20):
+        return mechanic.leech_report(self.collection(), deck_name=deckName,
+                                     min_lapses=minLapses, limit=limit)
+
+
+    @plus_api()
+    def checkDatabase(self, dryRun=False, acceptFullSync=False):
+        result = mechanic.check_database(self.collection(), dry_run=dryRun,
+                                         accept_full_sync=acceptFullSync)
+        if not dryRun:
+            # what Anki's own Tools > Check Database does afterwards (aqt/dbcheck.py)
+            mw = getattr(util.aqt, 'mw', None)
+            if mw is not None and getattr(mw, 'reset', None) is not None:
+                try:
+                    mw.reset()
+                except Exception:
+                    pass
+        return result
+
+
+    @plus_api()
+    def checkMedia(self, dryRun=False, limit=100):
+        return mechanic.check_media(self.collection(), dry_run=dryRun, limit=limit)
+
+
+    @plus_api()
+    def trashUnusedMedia(self, names=None, dryRun=False, limit=100):
+        return mechanic.trash_unused_media(self.collection(), names=names, dry_run=dryRun,
+                                           limit=limit)
+
+
+    @plus_api()
+    def restoreTrashedMedia(self, dryRun=False, limit=100):
+        return mechanic.restore_trashed_media(self.collection(), dry_run=dryRun, limit=limit)
+
+
+    @plus_api()
+    def workloadForecast(self, days=30, deckName=None):
+        return mechanic.workload_forecast(self.collection(), days=days, deck_name=deckName)
+
+
     # guard_sync=False: pure reflection over module constants and the wrapper
     # signatures — no collection access at all, and discoverability must keep
     # working before a profile is open and during a sync (SPEC 4.9, 25.2)
     @plus_api(guard_sync=False)
-    def plusInfo(self):
+    def plusInfo(self, detail='full', actions=None):
+        # Token budget (SPEC 39): the full payload is ~20-30k tokens and an
+        # agent pays for it on every later turn of its chat. detail='brief'
+        # returns names + one-line summaries (~2k tokens); actions=[...]
+        # returns the full docs for just those actions. Default unchanged.
+        if detail not in ('full', 'brief'):
+            raise core.PlusError(
+                'invalid_param',
+                "invalid parameter: detail: 'full' or 'brief' required")
+        if actions is not None:
+            return self._plusInfoFor(actions)
+        if detail == 'brief':
+            return self._plusInfoBrief()
         # actionDocs = the discoverability surface (SPEC 4.9): one-line summary
         # from core.PLUS_ACTION_SUMMARIES + params read live off the wrapper
         # signatures at call time. No collection access — plusInfo must keep
@@ -1449,7 +1842,15 @@ class PlusMixin:
                 core.CONFIG_PRESERVE_SUSPENDED: _effective_config_entry(
                     core.CONFIG_PRESERVE_SUSPENDED,
                     core.DEFAULT_PRESERVE_SUSPENDED_ON_RESCHEDULE),
+                # test bench (rev 24, SPEC 36): same boolean ladder
+                devtools.DEVTOOLS_CONFIG_KEY: _effective_config_entry(
+                    devtools.DEVTOOLS_CONFIG_KEY, devtools.DEFAULT_DEVTOOLS),
+                devtools.AGENT_LOG_CONFIG_KEY: _effective_config_entry(
+                    devtools.AGENT_LOG_CONFIG_KEY, devtools.DEFAULT_AGENT_LOG),
             },
+            # which Anki process answered (SPEC 35): a new pid after
+            # restartAnki means the reopened Anki is up
+            'instance': {'pid': os.getpid(), 'loadedMs': _LOADED_MS},
             # where the '[code] ' prefix and the errorCode/retryable response
             # fields do and do NOT apply (Plus + unknown-action vs upstream)
             'errorPrefixNote': core.PLUS_ERROR_PREFIX_NOTE,
@@ -1462,3 +1863,537 @@ class PlusMixin:
                 'upstreamSource': core.DOCS_UPSTREAM_SOURCE,
             },
         }
+
+
+    # --- test bench (rev 24): SPEC 36 -------------------------------------
+    # Logic and Qt helpers live in devtools.py; these wrappers validate,
+    # gate (devTools) and shape small replies. All run on the main thread.
+
+    def _plusDevToolsOn(self):
+        try:
+            return util.setting(devtools.DEVTOOLS_CONFIG_KEY) is True
+        except Exception:
+            return False
+
+
+    def _plusGate(self, action):
+        devtools.gate(self._plusDevToolsOn(), action)
+
+
+    def _plusMainWindow(self):
+        mw = util.aqt.mw
+        if mw is None:
+            raise core.PlusError('collection_unavailable',
+                                 "Anki's main window is not up yet - retry in a moment")
+        return mw
+
+
+    def _plusAddonFolder(self, folder):
+        devtools.check_str(folder, 'folder')
+        manager = self._plusMainWindow().addonManager
+        folders = manager.allAddons()
+        if folder not in folders:
+            raise core.PlusError('not_found', 'no add-on folder {} (installed: {})'.format(
+                folder, ', '.join(devtools.capped(folders))))
+        return manager
+
+
+    def _plusIsSelf(self, folder):
+        return folder in devtools.SELF_FOLDERS or folder == __name__.split('.')[0]
+
+
+    def _plusAgentLogRecord(self, action, params, result):
+        """Called once per successful request by the dispatcher (SPEC 36.9).
+        Never raises: the audit log must not break a reply."""
+        try:
+            if not devtools.should_log(action, params):
+                return
+            try:
+                if util.setting(devtools.AGENT_LOG_CONFIG_KEY) is False:
+                    return
+            except Exception:
+                pass
+            devtools.AGENT_LOG.append(devtools.agent_log_entry(action, params, result))
+        except Exception:
+            pass
+
+
+    @plus_api()
+    def guiScreenshot(self, target='main', title=None, path=None, maxWidth=None,
+                      returnBase64=False, overlays=True):
+        mw = self._plusMainWindow()
+        devtools.check_bool(returnBase64, 'returnBase64')
+        devtools.check_bool(overlays, 'overlays')
+        if maxWidth is not None:
+            maxWidth = devtools.check_int(maxWidth, 'maxWidth', 16, 20000)
+        if title is not None and target != 'window':
+            raise core.PlusError('invalid_param', "invalid parameter: title: only with target 'window'")
+        if target == 'main':
+            widget = mw
+        elif target == 'active':
+            widget = devtools.active_window(mw)
+        elif target == 'window':
+            widget = self._plusOneWindow(devtools.check_str(title, 'title'), mw, True)
+        else:
+            raise core.PlusError('invalid_param',
+                                 "invalid parameter: target: 'main', 'active' or 'window' required")
+        out = devtools.check_screenshot_path(path) if path is not None else None
+        drawn = devtools.overlay_windows(widget, mw) if overlays else []
+        png, width, height = devtools.grab_png(widget, maxWidth, drawn)
+        if out is None:
+            out = devtools.default_screenshot_path()
+        with open(out, 'wb') as fh:
+            fh.write(png)
+        if path is None:
+            devtools.prune_screenshots()
+        result = {'path': out, 'width': width, 'height': height, 'target': target,
+                  'windowTitle': widget.windowTitle(),
+                  'overlays': [w.windowTitle() or type(w).__name__ for w in drawn]}
+        if returnBase64:
+            result['data'] = base64.b64encode(png).decode('ascii')
+        return result
+
+
+    def _plusOneWindow(self, title, mw, include_main):
+        matches = devtools.find_windows(title, mw, include_main)
+        if not matches:
+            if not include_main and devtools.find_windows(title, mw, True):
+                raise core.PlusError('validation_error', "that is Anki's main window; use "
+                                     "guiExitAnki to quit, or name a dialog")
+            raise core.PlusError('not_found', 'no visible window titled like {!r} (open: {})'.format(
+                title, ', '.join(repr(w.windowTitle()) for w in devtools.visible_windows()[:20])))
+        if len(matches) > 1:
+            raise core.PlusError('validation_error', '{} windows match {!r}: {} - be more specific'
+                                 .format(len(matches), title,
+                                         ', '.join(repr(w.windowTitle()) for w in matches[:20])))
+        return matches[0]
+
+
+    @plus_api()
+    def guiWindows(self):
+        mw = self._plusMainWindow()
+        from aqt.qt import QApplication
+        rows = [devtools.window_info(w, mw) for w in devtools.visible_windows()]
+        modal = QApplication.activeModalWidget()
+        return {'windows': rows[:devtools.WINDOWS_CAP], 'total': len(rows),
+                'truncated': len(rows) > devtools.WINDOWS_CAP, 'mainState': mw.state,
+                'activeModal': modal.windowTitle() if modal is not None else None}
+
+
+    # A short nested event loop with a hard deadline (<= 10 s) waits for the
+    # page's answer, so one call returns the value. The server keeps answering
+    # other requests meanwhile (as during firstAidPick's dialog); a second
+    # guiWebEval while one waits is refused rather than nested (SPEC 36.3).
+    @plus_api()
+    def guiWebEval(self, js, target='reviewer', timeoutMs=5000):
+        self._plusGate('guiWebEval')
+        devtools.check_str(js, 'js')
+        if len(js) > devtools.WEB_EVAL_JS_CAP:
+            raise core.PlusError('invalid_param', 'invalid parameter: js: at most {} characters'
+                                 .format(devtools.WEB_EVAL_JS_CAP))
+        timeoutMs = devtools.check_int(timeoutMs, 'timeoutMs', 1, devtools.WEB_EVAL_TIMEOUT_MAX_MS)
+        mw = self._plusMainWindow()
+        if getattr(self, '_plusWebEvalBusy', False):
+            raise core.PlusError('validation_error', 'another guiWebEval is still waiting for its '
+                                 'page - retry when it returns')
+        web, windowTitle = devtools.web_target(mw, target)
+        started = time.monotonic()
+        self._plusWebEvalBusy = True
+        try:
+            out = devtools.run_js(web, js, timeoutMs)
+        finally:
+            self._plusWebEvalBusy = False
+        if not isinstance(out, dict):
+            out = {'ok': True, 'value': out}
+        out.update({'target': target, 'windowTitle': windowTitle,
+                    'elapsedMs': int((time.monotonic() - started) * 1000)})
+        return out
+
+
+    @plus_api()
+    def guiMenuAction(self, path):
+        self._plusGate('guiMenuAction')
+        devtools.check_str(path, 'path')
+        mw = self._plusMainWindow()
+        items = devtools.menu_items(mw.form.menubar)
+        action = devtools.match_menu_path(path, items)
+        if action is None:
+            raise core.PlusError('not_found', 'no menu item {!r}; available: {}'.format(
+                path, ', '.join('/'.join(labels) for labels, _ in items[:devtools.LIST_SAMPLE_CAP])))
+        if not action.isEnabled():
+            raise core.PlusError('validation_error', 'menu item {!r} is disabled right now'.format(path))
+        labels = next(labels for labels, a in items if a is action)
+        from aqt.qt import QTimer
+        # deferred: a modal dialog it opens must not block this reply
+        QTimer.singleShot(0, action.trigger)
+        return {'path': '/'.join(labels), 'triggered': True,
+                'checkable': action.isCheckable(),
+                'checked': action.isChecked() if action.isCheckable() else None}
+
+
+    @plus_api()
+    def guiDialogAction(self, window, button=None, close=False):
+        self._plusGate('guiDialogAction')
+        devtools.check_str(window, 'window')
+        devtools.check_bool(close, 'close')
+        if (button is None) == (not close):
+            raise core.PlusError('invalid_param',
+                                 'invalid parameter: exactly one of button / close=true required')
+        mw = self._plusMainWindow()
+        target = self._plusOneWindow(window, mw, False)
+        from aqt.qt import QTimer
+        if close:
+            QTimer.singleShot(0, target.close)  # deferred, like a human's click
+            return {'window': target.windowTitle(), 'closed': True}
+        devtools.check_str(button, 'button')
+        buttons = devtools.dialog_buttons(target)
+        labels = [devtools.display_label(b.text()) for b in buttons]
+        index = devtools.match_button(button, labels)
+        if index is None:
+            raise core.PlusError('not_found', 'no single button {!r} in {!r}; buttons: {}'.format(
+                button, target.windowTitle(), ', '.join(repr(x) for x in labels[:40])))
+        if not buttons[index].isEnabled():
+            raise core.PlusError('validation_error', 'button {!r} is disabled'.format(labels[index]))
+        QTimer.singleShot(0, buttons[index].click)
+        return {'window': target.windowTitle(), 'pressed': labels[index]}
+
+
+    @plus_api()
+    def addonList(self):
+        manager = self._plusMainWindow().addonManager
+        rows = []
+        for folder in manager.allAddons():
+            meta = manager.addon_meta(folder)
+            path = manager.addonsFolder(folder)
+            rows.append({'folder': folder, 'name': meta.human_name(),
+                         'ankiwebId': meta.ankiweb_id(), 'enabled': bool(meta.enabled),
+                         'compatible': bool(meta.compatible()),
+                         'loaded': folder in sys.modules,
+                         'modifiedMs': devtools.addon_modified_ms(path),
+                         'hasConfig': os.path.isfile(os.path.join(path, 'config.json')),
+                         'version': devtools.addon_version(path, manager.addonMeta(folder))})
+        return {'addons': rows, 'total': len(rows)}
+
+
+    @plus_api()
+    def addonErrors(self, sinceMs=None, clear=False, limit=20):
+        sinceMs = devtools.check_since(sinceMs)
+        devtools.check_bool(clear, 'clear')
+        limit = devtools.check_int(limit, 'limit', 1, devtools.ERROR_LIMIT_MAX)
+        rows, total = devtools.CAPTURE.read(sinceMs, limit, clear)
+        failed = []
+        mw = util.aqt.mw
+        if mw is not None:
+            for meta in mw.addonManager.all_addon_meta():
+                if meta.enabled and meta.compatible() and meta.dir_name not in sys.modules:
+                    failed.append({'folder': meta.dir_name, 'name': meta.human_name()})
+        return {'errors': rows, 'total': total, 'truncated': total > len(rows),
+                'failedToLoad': failed, 'capturing': devtools.CAPTURE.hooked()}
+
+
+    @plus_api()
+    def addonConfig(self, folder, set=None, dryRun=False, allowNewKeys=False):
+        manager = self._plusAddonFolder(folder)
+        if set is None:
+            config = manager.getConfig(folder)
+            masked = []
+            if config is not None and not self._plusDevToolsOn():
+                config, masked = devtools.redact_secrets(config)
+            return {'folder': folder, 'config': config, 'hasConfig': config is not None,
+                    'redacted': masked}
+        self._plusGate('addonConfig')
+        devtools.check_bool(dryRun, 'dryRun')
+        devtools.check_bool(allowNewKeys, 'allowNewKeys')
+        if self._plusIsSelf(folder):
+            raise core.PlusError('validation_error', "Agent Connect's own config (port, apiKey, "
+                                 "devTools, agentLog) is the human's to change, in Tools > "
+                                 "Add-ons > Config")
+        newStored, after, diff = devtools.config_change(
+            folder, manager.addonConfigDefaults(folder),
+            manager.addonMeta(folder).get('config'), set, allowNewKeys)
+        live = manager.configUpdatedAction(folder)
+        result = {'folder': folder, 'config': after, 'changed': diff,
+                  'restartRecommended': bool(diff) and live is None}
+        if dryRun:
+            result['dryRun'] = True
+            return result
+        result['appliedLive'] = False
+        if diff:
+            manager.writeConfig(folder, newStored)  # the user's saved keys + these
+            if live is not None:
+                try:
+                    live(after)  # what Anki's own config editor does on Save
+                    result['appliedLive'] = True
+                except Exception as e:
+                    result['liveUpdateError'] = str(e)[:500]
+                    result['restartRecommended'] = True
+        return result
+
+
+    @plus_api()
+    def addonSetEnabled(self, folder, enabled, dryRun=False):
+        self._plusGate('addonSetEnabled')
+        manager = self._plusAddonFolder(folder)
+        devtools.check_bool(enabled, 'enabled')
+        devtools.check_bool(dryRun, 'dryRun')
+        if self._plusIsSelf(folder):
+            raise core.PlusError('validation_error', 'refusing to toggle Agent Connect itself: '
+                                 'it would cut this API off')
+        meta = manager.addon_meta(folder)
+        changed = bool(meta.enabled) != enabled
+        if enabled and changed:
+            installed = manager.allAddons()
+            clash = {d for d in meta.conflicts if d in installed and manager.isEnabled(d)}
+            clash.update(manager.allAddonConflicts().get(folder, []))
+            if clash:
+                # Anki would disable them and show a dialog; that is the human's call
+                raise core.PlusError('validation_error', '{} conflicts with enabled add-on(s): {}'
+                                     .format(folder, ', '.join(sorted(clash))))
+        if dryRun:
+            return {'folder': folder, 'dryRun': True, 'wouldChange': changed,
+                    'enabled': bool(meta.enabled)}
+        if changed:
+            manager.toggleEnabled(folder, enable=enabled)
+        return {'folder': folder, 'enabled': bool(manager.isEnabled(folder)),
+                'changed': changed, 'restartRequired': changed}
+
+
+    @plus_api()
+    def agentLog(self, limit=50, sinceMs=None):
+        limit = devtools.check_int(limit, 'limit', 1, devtools.AGENT_LOG_LIMIT_MAX)
+        sinceMs = devtools.check_since(sinceMs)
+        rows, total = devtools.AGENT_LOG.read(limit, sinceMs)
+        try:
+            enabled = util.setting(devtools.AGENT_LOG_CONFIG_KEY) is not False
+        except Exception:
+            enabled = devtools.DEFAULT_AGENT_LOG
+        return {'entries': rows, 'total': total, 'truncated': total > len(rows),
+                'enabled': enabled, 'file': devtools.AGENT_LOG_FILE}
+
+    #
+    # --- tuning (rev 24): SPEC 38 — presets, FSRS optimizer/simulator jobs,
+    # note-type report, Change Note Type. Logic lives in tuning.py.
+    #
+
+    @plus_api()
+    def deckPresetReport(self, includeParams=False):
+        return tuning.deck_preset_report(self.collection(), include_params=includeParams)
+
+
+    @plus_api()
+    def updateDeckPreset(self, presetId=None, presetName=None, set=None, dryRun=False,
+                         undoLabel=None):
+        return tuning.update_deck_preset(self.collection(), preset_id=presetId,
+                                         preset_name=presetName, set_values=set,
+                                         dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def assignDeckPreset(self, deckNames=None, deckIds=None, presetId=None, presetName=None,
+                         includeSubdecks=False, dryRun=False, undoLabel=None):
+        return tuning.assign_deck_preset(self.collection(), deck_names=deckNames,
+                                         deck_ids=deckIds, preset_id=presetId,
+                                         preset_name=presetName,
+                                         include_subdecks=includeSubdecks,
+                                         dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def createDeckPreset(self, name, cloneFrom=None, dryRun=False, undoLabel=None):
+        if cloneFrom is not None and not isinstance(cloneFrom, (int, str)) \
+                or isinstance(cloneFrom, bool):
+            raise core.PlusError('invalid_param',
+                                 'invalid parameter: cloneFrom: preset id (int) or name (string) required')
+        return tuning.create_deck_preset(
+            self.collection(), name,
+            clone_from_id=cloneFrom if isinstance(cloneFrom, int) else None,
+            clone_from_name=cloneFrom if isinstance(cloneFrom, str) else None,
+            dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def noteTypeReport(self, limit=200, offset=0):
+        return tuning.note_type_report(self.collection(), limit=limit, offset=offset)
+
+
+    @plus_api()
+    def changeNoteType(self, noteIds, newNoteType, fieldMap=None, templateMap=None,
+                       dryRun=False, acceptFullSync=False, allowAnkiHubNotes=False,
+                       undoLabel=None):
+        return tuning.change_note_type(self.collection(), noteIds, newNoteType,
+                                       field_map=fieldMap, template_map=templateMap,
+                                       dry_run=dryRun, accept_full_sync=acceptFullSync,
+                                       allow_ankihub_notes=allowAnkiHubNotes,
+                                       undo_label=undoLabel)
+
+
+    # FSRS jobs. The optimizer and simulator are long backend calls, so they run
+    # the way aqt runs its own background ops: mw.taskman.run_in_background with
+    # uses_collection=True (Anki's collection worker), and the HTTP answer is a
+    # jobId to poll with fsrsJobStatus. Anything that WRITES (fsrsOptimize
+    # apply=true) happens afterwards in on_done, which taskman runs on the main
+    # thread. The job dict is touched only on the main thread (like syncNow's).
+
+    def _plusFsrsJobs(self):
+        state = getattr(self, '_plusFsrsJobState', None)
+        if state is None:
+            state = self._plusFsrsJobState = {'order': [], 'jobs': {}}
+        return state
+
+
+    def _plusFsrsSubmit(self, kind, plan, work, finish):
+        state = self._plusFsrsJobs()
+        for job in state['jobs'].values():
+            if job['state'] == 'running':
+                return {'started': False, 'reason': 'job_running', 'jobId': job['jobId']}
+        collection = self.collection()
+        mw = self.window()
+        job = {'jobId': uuid.uuid4().hex[:12], 'kind': kind, 'state': 'running',
+               'startedMs': int(time.time() * 1000), 'finishedMs': None,
+               'result': None, 'error': None}
+        state['jobs'][job['jobId']] = job
+        state['order'].append(job['jobId'])
+        while len(state['order']) > FSRS_JOBS_KEPT:
+            state['jobs'].pop(state['order'].pop(0), None)
+
+        def onDone(future):
+            # main thread (marshalled by taskman)
+            try:
+                job['result'] = finish(future.result())
+                job['state'] = 'done'
+            except _FsrsJobError as e:
+                job['result'] = e.result
+                job['error'] = {'code': e.code, 'message': e.message}
+                job['state'] = 'error'
+            except core.PlusError as e:
+                job['error'] = {'code': e.code, 'message': e.message}
+                job['state'] = 'error'
+            except Exception as e:
+                job['error'] = {'code': 'internal', 'message': str(e)}
+                job['state'] = 'error'
+            finally:
+                job['finishedMs'] = int(time.time() * 1000)
+
+        mw.taskman.run_in_background(lambda: work(collection, plan), onDone,
+                                     uses_collection=True)
+        return {'started': True, 'jobId': job['jobId'], 'kind': kind}
+
+
+    @plus_api()
+    def fsrsOptimize(self, presetId=None, presetName=None, all=False, apply=False,
+                     force=False, dryRun=False, undoLabel=None):
+        for value, name in ((apply, 'apply'), (force, 'force'), (dryRun, 'dryRun')):
+            if not isinstance(value, bool):
+                raise core.PlusError('invalid_param',
+                                     'invalid parameter: {}: boolean required'.format(name))
+        if force and not apply:
+            raise core.PlusError('invalid_param',
+                                 'invalid parameter: force: only meaningful with apply=true')
+        core.sanitize_undo_label(undoLabel)  # validate before any work
+        collection = self.collection()
+        plan = tuning.fsrs_optimize_plan(collection, preset_id=presetId,
+                                         preset_name=presetName, all_presets=all)
+        if dryRun:
+            return {'dryRun': True, 'fsrsEnabled': plan['fsrsEnabled'], 'wouldOptimize': [
+                {'presetId': p['presetId'], 'name': p['name'], 'search': p['search'],
+                 'currentParamsCount': len(p['currentParams']),
+                 'ignoreRevlogsBeforeMs': p['ignoreRevlogsBeforeMs']}
+                for p in plan['presets']], 'apply': apply, 'undoEntry': None}
+
+        started_path = self.collection().path
+
+        def finish(results):
+            # the job outlives the request: if the profile was switched while
+            # it ran, these results belong to another collection (rev 24 review)
+            if self.collection().path != started_path:
+                raise core.PlusError('validation_error', 'the open profile changed while the '
+                                     'optimizer ran; nothing was applied - run fsrsOptimize '
+                                     'again in the profile you want')
+            syncing = getattr(self, '_plusSyncJobState', None)
+            if apply and syncing is not None and syncing.get('state') == 'syncing':
+                raise core.PlusError('sync_in_progress', 'a sync started while the optimizer '
+                                     'ran; nothing was applied - run fsrsOptimize again')
+            out = tuning.fsrs_optimize_apply(self.collection(), plan, results, apply=apply,
+                                             force=force, undo_label=undoLabel)
+            out['fsrsEnabled'] = plan['fsrsEnabled']
+            if not all and out['presets'][0]['decision'] == 'insufficient_reviews':
+                row = out['presets'][0]
+                raise _FsrsJobError('insufficient_reviews', (
+                    "Anki's optimizer found too little review history in preset {!r} ({} "
+                    'trainable reviews) to fit parameters; nothing was changed. Keep '
+                    'reviewing (or check ignoreRevlogsBeforeDate / the preset search).').format(
+                        row['name'], row['reviewCount']), out)
+            return out
+
+        return self._plusFsrsSubmit('fsrsOptimize', plan, tuning.fsrs_optimize_compute, finish)
+
+
+    @plus_api()
+    def fsrsSimulate(self, presetId=None, presetName=None, desiredRetention=None, days=365,
+                     newCardsPerDay=None, reviewsPerDay=None, additionalNewCards=0,
+                     series='none'):
+        collection = self.collection()
+        if desiredRetention is None:
+            config = tuning.resolve_preset(collection, presetId, presetName)
+            desiredRetention = round(config.config.desired_retention, 4)
+        plan = tuning.fsrs_simulate_plan(
+            collection, preset_id=presetId, preset_name=presetName,
+            desired_retention=desiredRetention, days=days, new_cards_per_day=newCardsPerDay,
+            reviews_per_day=reviewsPerDay, additional_new_cards=additionalNewCards,
+            series=series)
+        return self._plusFsrsSubmit('fsrsSimulate', plan, tuning.fsrs_simulate_run,
+                                    lambda result: result)
+
+
+    # guarded like the rest (refused, retryable, while a sync runs) although it
+    # reads only this add-on's job dict: the sync guard's exempt set stays the four
+    # actions that drive or observe the sync itself
+    @plus_api()
+    def fsrsJobStatus(self, jobId=None):
+        state = self._plusFsrsJobs()
+        if jobId is None:
+            if not state['order']:
+                raise core.PlusError('not_found', 'no FSRS job has run since Anki started')
+            jobId = state['order'][-1]
+        if not isinstance(jobId, str):
+            raise core.PlusError('invalid_param', 'invalid parameter: jobId: string required')
+        job = state['jobs'].get(jobId)
+        if job is None:
+            raise core.PlusError('not_found', 'FSRS job was not found (only the last {} are '
+                                 'kept, and none survive a restart): {}'.format(FSRS_JOBS_KEPT, jobId))
+        return dict(job)
+
+
+FSRS_JOBS_KEPT = 10
+
+
+class _FsrsJobError(Exception):
+    """A job that finished with a coded failure AND a result worth keeping."""
+
+    def __init__(self, code, message, result):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.result = result
+
+
+def _addon_path_aliases():
+    """realpath -> folder for symlinked add-on folders (a dev install), so
+    addonErrors attributes their frames too."""
+    mw = util.aqt.mw
+    if mw is None:
+        return {}
+    root = mw.addonManager.addonsFolder()
+    aliases = {}
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        real = os.path.realpath(path)
+        if real != os.path.abspath(path):
+            aliases[real] = name
+    return aliases
+
+
+def start_error_capture():
+    """Install the addonErrors hooks (once, at add-on load; SPEC 36.6)."""
+    devtools.CAPTURE.aliases_fn = _addon_path_aliases
+    devtools.CAPTURE.install()

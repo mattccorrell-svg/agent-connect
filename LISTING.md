@@ -1,49 +1,66 @@
 # AnkiWeb listing copy — Agent Connect
 
-**Title:** Agent Connect
+**Title:** Agent Connect 🔧 — let AI build, fix, and tune your Anki
 
-**Support page / homepage:** https://github.com/mattccorrell-svg/anki-connect-plus
+**Tags:** ankiconnect api ai agent claude chatgpt automation fsrs
+
+**Support page / homepage:** https://github.com/mattccorrell-svg/agent-connect
+
+**Versions:** min 25.09, max 26.09
+
+Images: `branding/` (sources) → hosted from github.com/mattccorrell-svg/anki-addons/screenshots
 
 ---
 
 ## Description (paste into AnkiWeb)
 
-**A fork of [AnkiConnect](https://foosoft.net/projects/anki-connect/) by Alex Yatskov (FooSoft Productions), GPLv3. Not affiliated with or endorsed by the original author.**
+![Agent Connect: give your AI real hands inside Anki](https://raw.githubusercontent.com/mattccorrell-svg/anki-addons/main/screenshots/agent-connect-hero.png)
 
-Agent Connect keeps everything AnkiConnect does and adds 37 actions built for driving Anki from a script or an AI agent — where the work is done in bulk, and where a mistake is expensive.
+AI assistants are good at Anki work: turning lecture slides into cards, cleaning up a messy deck, working out why reviews keep piling up. What they've lacked is a safe way to reach in and actually do it. Agent Connect is that bridge.
 
-**What it adds**
+It's a fork of AnkiConnect, so anything that already talks to AnkiConnect works with it. On top of that it adds 70 actions built for an AI or a script that changes a lot at once, where a mistake would be costly.
 
-- **Bulk writes that are one transaction and one undo.** 500 notes in ~0.06s. Ctrl+Z reverts the whole batch. Name the batch with `undoLabel` so your Undo menu is readable.
-- **Dry runs.** Every bulk action takes `dryRun: true`: full validation, a complete report of what *would* change, and zero writes.
-- **Answers that describe what happened.** Actions distinguish `updated` from `unchanged`, `changed` from `unsuspended`, `total` from `missing`. A batch that "succeeded" while skipping 40 notes says so.
-- **Image occlusion from the API** — create, read, and update IO notes; crop an image and have its masks remapped with it.
-- **Deck maintenance** — `checkDeckIntegrity` (missing media, unbalanced cloze, empty cards, orphan media), `renameDeck` (whole subtree, options presets preserved), segment-aware `renameTag` (renaming `lab1` never touches `lab10`), regex find/replace with a preview.
-- **Filtered decks** — create, rebuild, report, empty.
-- **Verified sync** — `syncNow` runs in the background; `syncStatus` tells you whether the collection *actually* matches AnkiWeb.
-- **Exports that refuse to be silently wrong** — a deck export stops if cards are sitting in a filtered deck, instead of quietly omitting them.
-- **Self-documenting** — call `plusInfo` for every action's parameters, return shape, error codes, and usage recipes. Machine-readable error codes with a `retryable` flag.
+**What your AI can do with it**
+
+1. **Build cards in bulk.** Add, edit, or retag hundreds of notes in one step, including native image occlusion cards. Crop an occluded image and the masks move with it.
+2. **Give your collection a checkup.** One call looks for broken clozes, missing or unused media, duplicates, leeches, risky deck settings, and overdue backlogs. Every problem comes with the action that fixes it.
+3. **Make repairs the careful way.** Anki's own Check Database (after a fresh backup) and Check Media, plus a media trash you can restore from.
+4. **Tune your reviews.** Run Anki's FSRS optimizer, or ask "what if my retention were 0.85?" and see the daily workload before anything changes. Deck options and note type changes are previewed first.
+5. **Test the add-ons it writes.** Install an add-on into a throwaway, offline copy of Anki, screenshot what it draws, and read its errors. Your real profile is never touched.
+6. **Stay cheap to run.** A short catalog of every action costs about 2.5k tokens instead of 28k, so your AI spends its budget on your cards, not the manual.
+
+![Preview, apply, undo: nothing changes until you see it](https://raw.githubusercontent.com/mattccorrell-svg/anki-addons/main/screenshots/agent-connect-safety.png)
+
+**Built so you can trust it**
+
+- **Preview first.** Every bulk action has a dry run that lists exactly what would change and writes nothing.
+- **One undo.** A whole batch lands as a single, named entry in Edit → Undo.
+- **Honest answers.** Results say what changed, what was already fine, and what was skipped. A batch that "succeeded" while skipping 40 notes says so.
+- **Scheduling stays put.** Field edits are checked after every write to make sure review history wasn't touched. Sync is verified against AnkiWeb, and deck exports refuse to quietly leave out cards stuck in filtered decks.
+- **A paper trail.** An audit log records each change an agent makes.
 
 **Getting started**
 
-Runs on `http://localhost:8766` (stock AnkiConnect uses 8765, so both can run side by side). Same request format as AnkiConnect:
+Install, restart Anki, and point your AI or script at `http://localhost:8766`. It speaks the AnkiConnect format, so a good first request is:
 
-    POST http://localhost:8766
-    {"action": "plusInfo", "version": 6, "params": {}}
+    {"action": "plusInfo", "version": 6, "params": {"detail": "brief"}}
 
-Start with `plusInfo` — it is the complete reference.
+That returns a one-line summary of every action. Agent Connect works on its own. If you also keep stock AnkiConnect (say, for Yomitan), the two sit side by side on ports 8765 and 8766.
 
 **Security**
 
-It listens on localhost only and ships with no password, exactly like AnkiConnect. Anything that can reach the port can modify your collection. **Do not expose it to the internet or a shared network.** Set `apiKey` in the add-on config if other software on your machine shouldn't have access.
+Like AnkiConnect, it listens only on your own computer and has no password by default, so any program on your machine can reach it. Never expose the port to the internet or a shared network. Set `apiKey` in the config to lock it down. The add-on testing switch (`devTools`) is off by default; leave it off on the profile you study with.
 
-**Requirements and caveats**
+**Good to know**
 
-- Requires **Anki 25.09 or newer**.
-- Developed and tested on **macOS**. It should be portable, but Windows and Linux are untested — reports welcome on GitHub.
-- The three `ankihub*` actions are **experimental**: they depend on the third-party AnkiHub add-on and may break when it updates. Everything else works without AnkiHub installed.
-- One deliberate difference from stock Anki: rescheduling a suspended card normally un-suspends it. This add-on puts the suspension back and tells you it did. Switch it off with `preserveSuspendedOnReschedule: false` in the config.
+- Requires Anki 25.09 or newer (tested on 26.9.4). Built and tested on macOS; Windows and Linux reports are welcome on GitHub.
+- The three AnkiHub actions are experimental and depend on the AnkiHub add-on. Optional-tag suggestions are staged for you to submit yourself; nothing is posted for you.
+- One deliberate difference from stock Anki: rescheduling a suspended card keeps it suspended, and says so. Turn this off with `preserveSuspendedOnReschedule: false`.
 
-**Source and license**
+**Credit and license**
 
-GPLv3, same as the original. Full source, specification, and 24 test suites: https://github.com/mattccorrell-svg/anki-connect-plus
+A fork of [AnkiConnect](https://foosoft.net/projects/anki-connect/) by Alex Yatskov (FooSoft Productions), whose work makes this possible. Not affiliated with or endorsed by him. GPLv3, like the original. Full source, specification, and 33 test suites: [github.com/mattccorrell-svg/agent-connect](https://github.com/mattccorrell-svg/agent-connect)
+
+Made by Matthew Correll, a medical student who also made [Year in Cards](https://ankiweb.net/shared/info/1715143676), [Swole Mate](https://ankiweb.net/shared/info/1875761360), [Manna](https://ankiweb.net/shared/info/1138259160), [Study Lounge](https://ankiweb.net/shared/info/469771230), and [UBridge](https://ankiweb.net/shared/info/6988853).
+
+Enjoying it? You can [support more of my work](https://ko-fi.com/mccorrell) ☕

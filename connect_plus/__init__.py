@@ -39,6 +39,7 @@ import os
 import os.path
 import platform
 import re
+import threading
 import time
 import unicodedata
 
@@ -61,14 +62,49 @@ from . import plus
 
 
 #
+# Background reads (SPEC 3.1, revision 22)
+#
+
+# Actions that only READ the collection and never touch the GUI, the sync job
+# or the add-on's own state. A request for one of these (or a 'multi' made only
+# of them) runs on Anki's collection worker thread, as Anki's own QueryOp
+# searches do, so a long search no longer freezes the Anki window. Everything
+# else, including any write, still runs on the main thread. cardsInfo is
+# deliberately absent: it renders card templates, which runs other add-ons'
+# render hooks, and those are not guaranteed to be thread-safe.
+BACKGROUND_ACTIONS = frozenset((
+    'findCards', 'findNotes', 'notesInfo', 'cardsToNotes',
+    'cardsModTime', 'notesModTime', 'areSuspended', 'areDue',
+    'getIntervals', 'getEaseFactors', 'getTags', 'deckNames',
+    'modelNames', 'getDecks',
+    'notesSlim', 'checkDeckIntegrity', 'filteredDeckReport', 'mediaExists',
+    # doctor (rev 24, SPEC 37): the read-only reports
+    'collectionOverview', 'collectionDoctor', 'leechReport', 'workloadForecast',
+))
+
+
+def runs_in_background(request):
+    """True when every action in request is in BACKGROUND_ACTIONS."""
+    name = request.get('action')
+    if name == 'multi':
+        params = request.get('params')
+        actions = params.get('actions') if isinstance(params, dict) else None
+        return (isinstance(actions, list) and bool(actions) and
+                all(isinstance(a, dict) and a.get('action') in BACKGROUND_ACTIONS
+                    for a in actions))
+    return name in BACKGROUND_ACTIONS
+
+
+#
 # AnkiConnect
 #
 
 class AnkiConnect(plus.PlusMixin):
     def __init__(self):
         self.log = None
+        self.logLock = threading.Lock()
         self.timer = None
-        self.server = web.WebServer(self.handler)
+        self.server = web.WebServer(self.handler, self.handleInBackground)
 
     def initLogging(self):
         logPath = util.setting('apiLogPath')
@@ -95,14 +131,51 @@ class AnkiConnect(plus.PlusMixin):
 
     def logEvent(self, name, data):
         if self.log is not None:
-            self.log.write('[{}]\n'.format(name))
-            json.dump(data, self.log, indent=4, sort_keys=True)
-            self.log.write('\n\n')
-            self.log.flush()
+            # background reads log from the worker thread too
+            with self.logLock:
+                self.log.write('[{}]\n'.format(name))
+                json.dump(data, self.log, indent=4, sort_keys=True)
+                self.log.write('\n\n')
+                self.log.flush()
 
 
     def advance(self):
         self.server.advance()
+
+
+    def handleInBackground(self, request, finish):
+        """Run a read-only request on Anki's collection worker thread.
+
+        Returns False to leave the request to the normal main-thread path:
+        the setting is off, the request may write, no collection is open, or
+        a sync is running (the sync guard answers that one, on this thread).
+        Otherwise returns True and calls finish(body) on the main thread when
+        the reply is ready. While the worker runs, the main thread is free;
+        a main-thread collection call waits at most for the worker's current
+        backend call, not for the whole request.
+        """
+        if not util.setting('webBackgroundReads') or not runs_in_background(request):
+            return False
+        window = self.window()
+        if window is None or window.col is None:
+            return False
+        job = getattr(self, '_plusSyncJobState', None)
+        if job is not None and job.get('state') == 'syncing':
+            return False
+
+        def task():
+            return json.dumps(self.handler(request)).encode('utf-8')
+
+        def done(future):
+            try:
+                body = future.result()
+            except Exception as e:  # handler() catches its own; this is json.dumps
+                reply = format_exception_reply(request.get('version', 4), e)
+                body = json.dumps(reply).encode('utf-8')
+            finish(body)
+
+        window.taskman.run_in_background(task, done, uses_collection=True)
+        return True
 
 
     def handler(self, request):
@@ -150,6 +223,8 @@ class AnkiConnect(plus.PlusMixin):
 
             api_return_value = methodInst(**params)
             reply = format_success_reply(version, api_return_value)
+            # SPEC 36.9 (rev 24): one audit line per successful write; never raises
+            self._plusAgentLogRecord(name, params, api_return_value)
 
         except Exception as e:
             reply = format_exception_reply(version, e)
@@ -2086,9 +2161,10 @@ class AnkiConnect(plus.PlusMixin):
 
     @util.api()
     def guiExitAnki(self):
-        timer = QTimer()
-        timer.timeout.connect(self.window().close)
-        timer.start(1000) # 1s should be enough to allow the response to be sent.
+        # Agent Connect fix: upstream started a parentless local QTimer, which
+        # Python could garbage-collect before it fired, so Anki often never
+        # closed. QTimer.singleShot keeps its own reference.
+        QTimer.singleShot(1000, self.window().close)  # 1s lets the response go out
 
 
     @util.api()
@@ -2205,6 +2281,7 @@ if __name__ != "plugin":
         util.patch_anki_2_1_50_having_null_stdout_on_windows()
 
     Edit.register_with_anki()
+    plus.start_error_capture()  # addonErrors (SPEC 36.6, rev 24)
 
     ac = AnkiConnect()
     ac.initLogging()
