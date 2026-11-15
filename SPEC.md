@@ -1935,3 +1935,17 @@ Anki imports every add-on once, at startup, and never looks again, so any change
 **Preserves** — the collection itself, which this action neither reads nor writes (Anki's own quit path saves it). NOT preserved, by design: open windows (Browser, Add, editors; a review in progress returns to the deck list) and every add-on's in-memory state.
 
 **Tests** — `tests/headless_restart_test.py` runs the REAL helper script against a throwaway child process: it must not launch while the pid lives, must launch once it exits, and must give up without launching after `giveUpSecs`. It also covers the relaunch target (outermost `.app`, bundle-id fallback), every param and error, dry-run (nothing spawned, nothing scheduled), the scheduled path with fake `Popen`/`QTimer`/main window (close called once, the sync shadow only when `syncOnClose` is false, `already_scheduled`, the abandon path restoring everything), and `plusInfo.instance`.
+
+## 39. Token budget: `plusInfo` brief and per-action modes, `tools/ac.py`
+
+An agent pays for every response twice: once when it arrives, and again on every later turn, because the response stays in its context. The full `plusInfo` is ~20k tokens and grows with each action. Two optional params, no new action, default unchanged:
+
+| Param | Type | Default | Meaning |
+|---|---|---|---|
+| `detail` | str | `"full"` | `"brief"`: `{name, version, specRevision, apiVersion, detail, actions: {action: one-line summary}, recipes: [name], effectiveConfig, instance, next}`. The line is the summary's first sentence, capped at 120 chars (`core.brief_summary`). Anything but `full`/`brief` → `[invalid_param]`. |
+| `actions` | [str] or str | `null` | Full `actionDocs` for just those actions, `upstreamActions` (signature + upstream docs link) for upstream AnkiConnect names, `errorCodes` reduced to `{code: {retryable}}`, `errorPrefixNote`, and only the recipes that name a requested action. Unknown names → `[invalid_param]` with close matches; nothing is partially answered. Takes precedence over `detail`. |
+
+**`tools/ac.py`** — a stdlib command line: `ac ACTION key=value ...` (values parse as JSON), `--params '{...}'` or `@file`, `--table [KEY]` (a list of objects as tab-separated rows, keys once), `--keys a,b` (projection), `--max N` (cap printed chars, says how much was cut), `--port`, `$AGENT_CONNECT_KEY`. Compact JSON on stdout; errors as one stderr line `ERROR [code] message`, exit 1; nothing listening → `ERROR [unreachable]`. `ac help` = brief catalog, `ac help NAME ...` = per-action docs.
+
+**Tests** — `tests/headless_tokens_test.py`: first-sentence/cap rules, brief payload completeness and budget (< 3,500 tokens and under a fifth of the full payload), per-action payload (exact docs, recipe filtering, upstream names, coded errors, helpers never exposed as actions), default unchanged, and `ac.py` parsing, rendering, and an end-to-end call against a stub server.
+

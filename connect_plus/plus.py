@@ -15,6 +15,7 @@
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import base64
+import difflib
 import functools
 import importlib
 import inspect
@@ -1631,12 +1632,90 @@ class PlusMixin:
             mw.__dict__.pop('can_auto_sync', None)
         pending['helper'].poll()  # reap the helper, which gave up by now
 
+    def _plusInfoHeader(self):
+        return {
+            'name': 'Agent Connect',
+            'version': core.PLUS_VERSION,
+            'specRevision': core.PLUS_SPEC_REVISION,
+            'apiVersion': util.setting('apiVersion'),
+        }
+
+    def _plusInfoBrief(self):
+        info = self._plusInfoHeader()
+        info['detail'] = 'brief'
+        info['actions'] = {name: core.brief_summary(
+            core.PLUS_ACTION_SUMMARIES.get(name, ''))
+            for name in core.PLUS_ACTIONS}
+        info['recipes'] = [recipe['name'] for recipe in core.PLUS_RECIPES]
+        info['effectiveConfig'] = self.plusInfo()['effectiveConfig']
+        info['instance'] = {'pid': os.getpid(), 'loadedMs': _LOADED_MS}
+        info['next'] = core.PLUS_INFO_BRIEF_NEXT
+        return info
+
+    def _plusInfoFor(self, actions):
+        if isinstance(actions, str):
+            actions = [actions]
+        if not isinstance(actions, list) or not actions or not all(
+                isinstance(name, str) for name in actions):
+            raise core.PlusError(
+                'invalid_param',
+                'invalid parameter: actions: non-empty list of action '
+                'names required')
+        full = self.plusInfo()
+        docs, upstream, unknown = {}, {}, []
+        for name in actions:
+            if name in full['actionDocs']:
+                docs[name] = full['actionDocs'][name]
+                continue
+            method = getattr(self, name, None)
+            if callable(method) and getattr(method, 'api', False):
+                # an upstream AnkiConnect action: signature only, the
+                # upstream docs carry the rest
+                upstream[name] = {'params': _signature_string(method),
+                                  'docs': core.DOCS_UPSTREAM}
+            else:
+                unknown.append(name)
+        if unknown:
+            hints = {name: difflib.get_close_matches(
+                name, core.PLUS_ACTIONS, n=3, cutoff=0.5) for name in unknown}
+            raise core.PlusError(
+                'invalid_param',
+                'invalid parameter: actions: unknown {} (close matches: {})'
+                .format(unknown, hints))
+        wanted = set(docs) | set(upstream)
+        info = self._plusInfoHeader()
+        info['actionDocs'] = docs
+        if upstream:
+            info['upstreamActions'] = upstream
+        # every code's retryable flag is tiny; the long meanings stay in
+        # the full payload
+        info['errorCodes'] = {code: {'retryable': retryable}
+                              for code, retryable in
+                              core.PLUS_ERROR_CODES.items()}
+        info['errorPrefixNote'] = core.PLUS_ERROR_PREFIX_NOTE
+        info['recipes'] = [dict(recipe) for recipe in core.PLUS_RECIPES
+                           if any(name in recipe['description']
+                                  or name in json.dumps(recipe.get('example'))
+                                  for name in wanted)]
+        return info
 
     # guard_sync=False: pure reflection over module constants and the wrapper
     # signatures — no collection access at all, and discoverability must keep
     # working before a profile is open and during a sync (SPEC 4.9, 25.2)
     @plus_api(guard_sync=False)
-    def plusInfo(self):
+    def plusInfo(self, detail='full', actions=None):
+        # Token budget (SPEC 39): the full payload is ~20-30k tokens and an
+        # agent pays for it on every later turn of its chat. detail='brief'
+        # returns names + one-line summaries (~2k tokens); actions=[...]
+        # returns the full docs for just those actions. Default unchanged.
+        if detail not in ('full', 'brief'):
+            raise core.PlusError(
+                'invalid_param',
+                "invalid parameter: detail: 'full' or 'brief' required")
+        if actions is not None:
+            return self._plusInfoFor(actions)
+        if detail == 'brief':
+            return self._plusInfoBrief()
         # actionDocs = the discoverability surface (SPEC 4.9): one-line summary
         # from core.PLUS_ACTION_SUMMARIES + params read live off the wrapper
         # signatures at call time. No collection access — plusInfo must keep

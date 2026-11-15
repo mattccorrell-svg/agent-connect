@@ -11,7 +11,9 @@ Agent Connect is a fork of AnkiConnect that makes large Anki jobs fast, atomic, 
 POST http://localhost:8766   {"action": "...", "version": 6, "params": {...}}
 ```
 
-**Call `plusInfo` first.** It returns `actionDocs` (every action's params **and** return shape), `errorCodes` (with a `retryable` flag per code), and `recipes`. It is the complete reference — do not guess shapes.
+**Start with `plusInfo {"detail": "brief"}`** (~2k tokens: one line per action, recipe names, resolved config). Then, before calling an action, get its params, return shape, and side effects with `plusInfo {"actions": ["name", ...]}` (upstream names work too). Do not guess shapes. Plain `plusInfo` returns everything at once, but it is 20k+ tokens that then ride along in every later turn: avoid it.
+
+**Use the `tools/ac.py` command line instead of hand-written curl** (stdlib, any python3; in Matt's checkout it's `~/Downloads/anki-connect-plus/tools/ac.py`): `ac.py notesSlim query='deck:X' fields='["Text"]' --table notes --keys noteId,fields`. Values parse as JSON, output is compact JSON (or tab-separated rows with `--table`, keys printed once), and a failure is one line: `ERROR [code] message`. `ac.py help` = brief catalog, `ac.py help bulkAddNotes` = that action's docs. `--port` reaches a sandbox Anki.
 
 ## The non-negotiable ritual for any write
 
@@ -31,6 +33,7 @@ Verified-synced means all three: `job.state == "done"` **and** `required == "no_
 - **Scanning images:** `mediaThumbnails` (one call, downscaled) — never fetch full-size media to look at a batch.
 - **Checking media:** `mediaExists`, not `getMediaFilesNames` (which returns the entire media list).
 - **Pagination:** `notesSlim` returns `total`, `nextOffset`, and `missing`. Walk `nextOffset` until null.
+- **Fewer turns beat smaller calls.** Every round trip re-reads the whole conversation. Batch work into one call (bulk actions, upstream `multi`) or one script that makes many calls and prints a short summary, rather than a chat turn per call.
 
 ## Split mechanical from judgment — the biggest cost lever
 

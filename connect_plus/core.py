@@ -193,8 +193,28 @@ PLUS_ACTION_SUMMARIES = {
     "firstAidFind": "Map AnKing First Aid tags ('#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma', with or without a trailing '::Extra'; at most 100 per call) to pages of the user's own First Aid PDF, by text search (UBridge's matcher: a numbered topic is placed IN ORDER with its section's other topics, read once from the collection's own #FirstAid tags, so a name on an earlier flowchart page doesn't win). pages[tag] is {page (0-based), label (the number printed on that page)} or null (not a First Aid topic tag, or no page has it). While the index isn't ready, pages is {} — poll firstAidStatus; like it, this starts indexing a chosen PDF that isn't indexed yet. near is how many pages a viewer may turn to either side of a topic's own. Never touches the network; reads the collection's tag list only.",
     "firstAidPage": "Draw ONE page of the user's First Aid PDF as a PNG, 1400 px wide (UBridge's renderer), with the tag's headings lightly highlighted when 'tag' (a First Aid tag, as for firstAidFind) is given. A page outside the PDF is [invalid_param]; no PDF chosen, or the file gone, is [not_found]; a PDF this Anki can't draw is [unsupported_format]. Read-only: drawn in memory and returned, never written to disk, and it starts no indexing.",
     "restartAnki": "Quit Anki and open it again (macOS only), so add-on changes load without a human restarting it. Answers first, then Anki closes about half a second later through its normal quit path (the collection is saved as on any quit) and a small helper process reopens the same Anki app once the old one has exited. syncOnClose=false (default) skips only the close-time AnkiWeb sync; the reopened profile still runs Anki's own sync-on-open when auto sync is on (reported as reopenSyncs), and every add-on's startup work runs again (AnkiHub's sync on startup included, if you turned it on). To wait for it: poll plusInfo until instance.pid differs from the pid this returned (connection refused in between is normal). An Add window with unsaved input makes Anki ask the human before closing; if they cancel, Anki stays open and nothing reopens. A second call while one is pending returns {scheduled: false, reason: 'already_scheduled'}. dryRun=true reports what would happen and does nothing.",
-    "plusInfo": "Name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), 'instance' (this Anki process's pid and when Agent Connect loaded, so a caller can tell a restarted Anki from the old one), and a 'recipes' list of named call patterns; works before a profile is open.",
+    "plusInfo": "Self-description. Save tokens: detail='brief' gives one line per action (~2k tokens); actions=['name', ...] gives full docs for just those (upstream names too). With no params: name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), 'instance' (this Anki process's pid and when Agent Connect loaded, so a caller can tell a restarted Anki from the old one), and a 'recipes' list of named call patterns; works before a profile is open.",
 }
+
+
+# plusInfo detail='brief' (SPEC 39): one line per action. The first
+# sentence of the summary, capped, so the whole catalog costs ~2k tokens.
+PLUS_INFO_BRIEF_SUMMARY_MAX = 120
+PLUS_INFO_BRIEF_NEXT = (
+    "This is the brief catalog. Before calling an action, get its params, "
+    "return shape and side effects with plusInfo {\"actions\": [\"name\", ...]} "
+    "(upstream AnkiConnect names work too). Errors look like '[code] message'; "
+    "call plusInfo with no params for everything at once (~20k+ tokens).")
+
+
+def brief_summary(text, limit=PLUS_INFO_BRIEF_SUMMARY_MAX):
+    """First sentence of an action summary, capped at `limit` chars."""
+    text = ' '.join(text.split())
+    match = re.search(r'(?<=[.!?])\s', text)
+    first = text[:match.start()] if match else text
+    if len(first) > limit:
+        first = first[:limit - 1].rstrip() + '\u2026'
+    return first
 
 # plusInfo actionDocs 'returns' (SPEC 4.9, revision 13 — round-3 field feedback
 # ASK 1). actionDocs documented INPUTS and nothing else, so callers guessed
@@ -534,7 +554,7 @@ PLUS_ACTION_RETURNS = {
         "the shipped default. instance: {pid: int (this Anki process), loadedMs: int (epoch "
         "ms when Agent Connect loaded, about when Anki started)} — a different pid means Anki "
         "restarted (SPEC 35). recipes: [{name, description, example}], docs: {plus, upstream, "
-        "upstreamSource}}",
+        "upstreamSource}} With detail='brief': {name, version, specRevision, apiVersion, detail: 'brief', actions: {action: one-line summary}, recipes: [name], effectiveConfig, instance, next: str}. With actions=[...]: {name, version, specRevision, apiVersion, actionDocs for just those, upstreamActions?: {action: {params, docs}}, errorCodes: {code: {retryable}}, errorPrefixNote, recipes: [only those naming them]}.",
 }
 
 
