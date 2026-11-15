@@ -93,6 +93,10 @@ DEFAULT_CONFIG = {
     # SPEC 34 (revision 21): the user's own First Aid PDF, set by firstAidPick's
     # file dialog ('' = none chosen). UBridge's key name, kept on purpose.
     'first_aid_pdf': '',
+    # SPEC 36 (revision 24): the add-on test bench. devTools ships OFF (it lets
+    # anything that reaches the port drive the UI); agentLog ships ON.
+    'devTools': False,
+    'agentLog': True,
 }
 
 def setting(key):

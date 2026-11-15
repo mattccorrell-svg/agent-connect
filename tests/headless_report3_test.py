@@ -33,6 +33,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE_PATH = os.path.join(REPO, "connect_plus", "core.py")
 PLUS_PATH = os.path.join(REPO, "connect_plus", "plus.py")
 INIT_PATH = os.path.join(REPO, "connect_plus", "__init__.py")
+DEVTOOLS_PATH = os.path.join(REPO, "connect_plus", "devtools.py")  # rev 24, SPEC 36
 
 _PREFERRED_SCRATCH = os.path.join(tempfile.gettempdir(), "ancp_r3_v2")
 
@@ -1250,7 +1251,7 @@ def _raisable_codes():
     """
     codes = set()
     dynamic = []
-    for path in (CORE_PATH, PLUS_PATH, INIT_PATH):
+    for path in (CORE_PATH, PLUS_PATH, INIT_PATH, DEVTOOLS_PATH):
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read(), path)
         for node in ast.walk(tree):

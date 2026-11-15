@@ -763,8 +763,11 @@ NEW = ["firstAidStatus", "firstAidPick", "firstAidFind", "firstAidPage"]
 def test8_lockstep():
     assert core.PLUS_VERSION == EXPECTED.VERSION and core.PLUS_SPEC_REVISION == EXPECTED.SPEC_REVISION
     assert len(core.PLUS_ACTIONS) == EXPECTED.ACTIONS and len(set(core.PLUS_ACTIONS)) == EXPECTED.ACTIONS
-    # revision 23 (SPEC 35) put restartAnki between the First Aid actions and plusInfo
-    assert core.PLUS_ACTIONS[-6:] == NEW + ["restartAnki", "plusInfo"], core.PLUS_ACTIONS[-6:]
+    # revision 23 (SPEC 35) put restartAnki right after the First Aid actions;
+    # later revisions append before plusInfo, which stays last
+    i = core.PLUS_ACTIONS.index(NEW[0])
+    assert core.PLUS_ACTIONS[i:i + 5] == NEW + ["restartAnki"], core.PLUS_ACTIONS[i:i + 5]
+    assert core.PLUS_ACTIONS[-1] == "plusInfo"
     for name in NEW:
         assert core.PLUS_ACTION_SUMMARIES[name].strip(), name
         assert core.PLUS_ACTION_RETURNS[name].strip(), name
@@ -789,7 +792,7 @@ def test8_lockstep():
     finally:
         util_mod.setting = orig
     assert info["version"] == EXPECTED.VERSION and info["specRevision"] == EXPECTED.SPEC_REVISION
-    assert info["actions"][-6:] == NEW + ["restartAnki", "plusInfo"]
+    assert info["actions"] == core.PLUS_ACTIONS and info["actions"][-1] == "plusInfo"
     docs = info["actionDocs"]
     assert docs["firstAidStatus"]["params"] == ""
     assert docs["firstAidPick"]["params"] == ""

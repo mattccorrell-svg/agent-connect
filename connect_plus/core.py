@@ -147,6 +147,27 @@ PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "firstAidPage",
                 # quit Anki and reopen it (macOS) so add-on changes load without a human; poll plusInfo's instance.pid
                 "restartAnki",
+                # --- test bench (rev 24) ---
+                # PNG of the main window, the active dialog, or a window by title (QWidget.grab, works offscreen)
+                "guiScreenshot",
+                # visible top-level windows/dialogs: title, class, modal, active, geometry (read-only)
+                "guiWindows",
+                # [devTools] run JS in the reviewer/deck browser/overview/editor/bottom bar/toolbar webview, get the JSON value
+                "guiWebEval",
+                # [devTools] trigger a main-window menu item by its visible path, e.g. "Tools/Check Database"
+                "guiMenuAction",
+                # [devTools] press a button in, or close, an open dialog (dismiss what a test opened)
+                "guiDialogAction",
+                # every add-on folder: name, AnkiWeb id, enabled, loaded, modified, config, version (read-only)
+                "addonList",
+                # uncaught exceptions since Agent Connect loaded, attributed to add-on folders, + failed imports
+                "addonErrors",
+                # read an add-on's config; [devTools] merge-set keys it ships, with a diff and dryRun
+                "addonConfig",
+                # [devTools] enable/disable an add-on (never Agent Connect itself); takes effect on restart
+                "addonSetEnabled",
+                # the audit trail: one line per successful write (action, param KEYS, counts, undo entry)
+                "agentLog",
                 "plusInfo"]
 # One-line summaries served by plusInfo's actionDocs (SPEC 4.9): the
 # discoverability surface for LLM callers. Keep every PLUS_ACTIONS name
@@ -194,6 +215,17 @@ PLUS_ACTION_SUMMARIES = {
     "firstAidPage": "Draw ONE page of the user's First Aid PDF as a PNG, 1400 px wide (UBridge's renderer), with the tag's headings lightly highlighted when 'tag' (a First Aid tag, as for firstAidFind) is given. A page outside the PDF is [invalid_param]; no PDF chosen, or the file gone, is [not_found]; a PDF this Anki can't draw is [unsupported_format]. Read-only: drawn in memory and returned, never written to disk, and it starts no indexing.",
     "restartAnki": "Quit Anki and open it again (macOS only), so add-on changes load without a human restarting it. Answers first, then Anki closes about half a second later through its normal quit path (the collection is saved as on any quit) and a small helper process reopens the same Anki app once the old one has exited. syncOnClose=false (default) skips only the close-time AnkiWeb sync; the reopened profile still runs Anki's own sync-on-open when auto sync is on (reported as reopenSyncs), and every add-on's startup work runs again (AnkiHub's sync on startup included, if you turned it on). To wait for it: poll plusInfo until instance.pid differs from the pid this returned (connection refused in between is normal). An Add window with unsaved input makes Anki ask the human before closing; if they cancel, Anki stays open and nothing reopens. A second call while one is pending returns {scheduled: false, reason: 'already_scheduled'}. dryRun=true reports what would happen and does nothing.",
     "plusInfo": "Name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), 'instance' (this Anki process's pid and when Agent Connect loaded, so a caller can tell a restarted Anki from the old one), and a 'recipes' list of named call patterns; works before a profile is open.",
+    # --- test bench (rev 24) ---
+    "guiScreenshot": "PNG screenshot of Anki: target 'main' (default), 'active' (the frontmost dialog) or 'window' with a title substring (or a class name like 'QMessageBox', or text of a title-less message box). QWidget.grab() paints offscreen, so it works headless and needs no screen-recording permission; reviewer/editor webview content is included. overlays=true (default) also paints other visible windows over that area (an add-on's frameless overlay, tooltips, dialogs) at their screen positions, as a real screenshot would. Saved to path (absolute, .png) or the add-on's user_files/screenshots/ (newest 50 kept); returns the file path, and base64 only with returnBase64=true (maxWidth scales it down first).",
+    "guiWindows": "Read-only list of Anki's visible top-level windows and dialogs: title, className, objectName, modal, active, isMain, geometry [x, y, w, h], plus the main window's state (deckBrowser/overview/review) and the active modal dialog's title. Use it to spot a dialog that blocks a test.",
+    "guiWebEval": "[devTools] Evaluate JavaScript in one of Anki's webviews and return its JSON value: target reviewer, deckBrowser, overview (each only while showing), editor (the open Edit/Add/Browser editor), bottomBar or toolbar. The source may be statements; the last expression is the value; a Promise is awaited. A JS exception comes back as {ok: false, error, stack}, not as an API error. Waits at most timeoutMs (<= 10000) in a short nested event loop, then [timeout]. Refused with [dev_tools_disabled] while config key devTools is false.",
+    "guiMenuAction": "[devTools] Trigger a main-window menu item by its visible text path, e.g. 'Tools/Check Database' ('&' mnemonics, shortcuts and trailing '...' ignored, case-insensitive). Deferred to the next event-loop turn so a dialog it opens doesn't block the reply; an unknown path is [not_found] listing the available paths. Refused with [dev_tools_disabled] while devTools is false.",
+    "guiDialogAction": "[devTools] Press a button (by its visible text) in an open dialog, or close it, matching the window by a title substring, else an exact class name ('QMessageBox'), else text inside a title-less message box (macOS message boxes have no title) - how a test dismisses dialogs it opened. Never acts on the main window (use guiExitAnki). Deferred like a human click. Refused with [dev_tools_disabled] while devTools is false.",
+    "addonList": "Read-only list of every add-on folder in addons21: folder, name, ankiwebId (numeric folders), enabled, compatible, loaded (imported this session), modifiedMs (newest file), hasConfig, version (when declared).",
+    "addonErrors": "Uncaught exceptions recorded since Agent Connect loaded (sys.excepthook and threading.excepthook are wrapped and always chained, so Anki's own error dialog still appears), newest first, each attributed to the add-on folder of the innermost add-on frame (null = Anki itself); plus failedToLoad: enabled add-ons that did not import at startup. sinceMs filters, limit caps (default 20), clear=true empties the buffer after reading. Ring buffer of 200.",
+    "addonConfig": "Read an add-on's config (shipped config.json merged with the user's saved keys). With 'set' [devTools]: merge those keys in, refusing keys the add-on's config.json does not ship unless allowNewKeys=true; returns the diff and whether a restart is needed (no live config hook). dryRun=true writes nothing. Agent Connect's own config is refused (the human's to change).",
+    "addonSetEnabled": "[devTools] Enable or disable an add-on by folder (takes effect when Anki restarts: restartAnki). Refuses Agent Connect itself (it would cut the API off) and refuses to enable an add-on that conflicts with an enabled one (Anki would disable it with a dialog). dryRun=true writes nothing.",
+    "agentLog": "Read the audit trail, newest first: one line per successful, non-dry-run write request (Agent Connect writes and upstream writes like addNote/deleteNotes), with ts, action, param KEYS (never values), integer counts from the result, and the undo entry name. Never field content. Config key agentLog (default true) turns recording off; user_files/agent_log.jsonl, rotated at about 5 MB.",
 }
 
 # plusInfo actionDocs 'returns' (SPEC 4.9, revision 13 — round-3 field feedback
@@ -526,7 +558,8 @@ PLUS_ACTION_RETURNS = {
         "side-effectful actions and states what the action does NOT touch. errorCodes: {code: "
         "{retryable: bool, reachable: bool, meaning: str}}, errorPrefixNote: str, "
         "effectiveConfig: {suspendNewCards: {value: bool, source: "
-        "'user_config'|'shipped_default'}, preserveSuspendedOnReschedule: {value, source}} — "
+        "'user_config'|'shipped_default'}, preserveSuspendedOnReschedule: {value, source}, "
+        "devTools: {value, source}, agentLog: {value, source} (SPEC 36)} — "
         "the SPEC 27 knobs RESOLVED for THIS install at call time, through the same config "
         "ladder the write actions use (SPEC 31.3): source 'user_config' means the key sits in "
         "the user's SAVED add-on config — saving Anki's config dialog once stores every key, "
@@ -535,6 +568,17 @@ PLUS_ACTION_RETURNS = {
         "ms when Agent Connect loaded, about when Anki started)} — a different pid means Anki "
         "restarted (SPEC 35). recipes: [{name, description, example}], docs: {plus, upstream, "
         "upstreamSource}}",
+    # --- test bench (rev 24) ---
+    "guiScreenshot": "{path: str, width: int, height: int, target: 'main'|'active'|'window', windowTitle: str, overlays: [title or class name of each window painted on top], data?: base64 PNG (only with returnBase64=true)}",
+    "guiWindows": "{windows: [{title, className, objectName, modal: bool, active: bool, isMain: bool, geometry: [x, y, width, height]}] (at most 50), total: int, truncated: bool, mainState: str, activeModal: str|null}",
+    "guiWebEval": "{ok: true, value: any JSON, note?: str (value was not JSON-serializable; String(value) returned), truncated?: true + totalChars + preview (value over 200000 chars)} | {ok: false, error: str, stack: str} (the JS threw or the page gave no result) — plus target, windowTitle, elapsedMs on both",
+    "guiMenuAction": "{path: str (canonical labels), triggered: true, checkable: bool, checked: bool|null}",
+    "guiDialogAction": "{window: str, pressed: str} | {window: str, closed: true}",
+    "addonList": "{addons: [{folder, name, ankiwebId: int|null, enabled: bool, compatible: bool, loaded: bool, modifiedMs: int, hasConfig: bool, version: str|null}], total: int}",
+    "addonErrors": "{errors: [{ts: int, addon: str|null, type: str, message: str (<=500 chars), traceback: str (last 4000 chars), source: 'excepthook'|'thread'}] (newest first, <= limit), total: int, truncated: bool, failedToLoad: [{folder, name}], capturing: bool (false = another add-on replaced the hook)}",
+    "addonConfig": "{folder, config: object|null, hasConfig: bool} (read) | {folder, config (after), changed: [{key, before, after, new: bool}], restartRecommended: bool, appliedLive: bool, liveUpdateError?: str} (set) — dryRun=true: {folder, config, changed, restartRecommended, dryRun: true}",
+    "addonSetEnabled": "{folder, enabled: bool, changed: bool, restartRequired: bool} — dryRun=true: {folder, dryRun: true, wouldChange: bool, enabled: bool}",
+    "agentLog": "{entries: [{ts: int, action: str, paramKeys: [str], counts: {key: int}, undoEntry?: str}] (newest first, <= limit), total: int, truncated: bool, enabled: bool, file: str}",
 }
 
 
@@ -720,6 +764,17 @@ PLUS_ACTION_PRESERVES = {
         "sync on startup, if enabled, which can replace local-only edits to AnkiHub-managed "
         "notes. An Add window holding unsaved input makes Anki ask the human first; cancelling "
         "keeps Anki open and nothing reopens.",
+    # --- test bench (rev 24) ---
+    "guiScreenshot": "Read-only for the collection, the add-ons and every window (grab() paints a copy). Writes one PNG: the given path (overwritten if present) or a new file in user_files/screenshots/, where only the newest 50 are kept.",
+    "guiWindows": "Read-only: nothing in the collection, the add-ons or the windows changes.",
+    "guiWebEval": "Whatever the JS does is not controlled: it runs with the page's full power (it can click, pycmd() into Anki, change the collection through bridge commands). The call itself writes nothing else.",
+    "guiMenuAction": "Whatever the menu item does (exactly a human's click). The call itself writes nothing else.",
+    "guiDialogAction": "Whatever the button does (exactly a human's click); close is the window's own close (Escape/the close box). Never touches the main window.",
+    "addonList": "Read-only: no add-on, config or file changes.",
+    "addonErrors": "Read-only, except clear=true empties the in-memory buffer. The hooks it reads always chain to Anki's own handler.",
+    "addonConfig": "Without 'set': read-only. With 'set': only the user's saved config (meta.json 'config') of that one add-on - the user's other saved keys are kept as they were and shipped defaults are not copied in. The collection and other add-ons are untouched. dryRun writes nothing.",
+    "addonSetEnabled": "Only that add-on's enabled flag in its meta.json; the running session is unchanged until Anki restarts. Never Agent Connect itself. dryRun writes nothing.",
+    "agentLog": "Read-only.",
 }
 
 DOCS_UPSTREAM = "https://foosoft.net/projects/anki-connect/"
@@ -760,6 +815,9 @@ PLUS_ERROR_CODES = {
     # dispatcher-level, not raised by any action: the requested action name is
     # not served by this server at all (SPEC 25.2, revision 13)
     'unknown_action': False,
+    # --- test bench (rev 24) ---
+    'dev_tools_disabled': False,      # a devTools action while config key devTools is false
+    'timeout': True,                  # guiWebEval: the page did not answer within timeoutMs
 }
 
 # plusInfo 'errorCodes' (SPEC 25.1, revision 13 — round-3 field feedback ASK 1
@@ -856,12 +914,21 @@ PLUS_ERROR_CODE_DOCS = {
     'unknown_action': {'reachable': True, 'meaning':
         'No action by that name is served here. Raised by the DISPATCHER, not by an action; see '
         'the prefixing boundary note. Check plusInfo.actions and upstream AnkiConnect docs.'},
+    # --- test bench (rev 24) ---
+    'dev_tools_disabled': {'reachable': True, 'meaning':
+        'guiWebEval, guiMenuAction, guiDialogAction, addonConfig with set, or addonSetEnabled '
+        "while config key devTools is false (its shipped value). Only the human can flip it, in "
+        "Tools > Add-ons > Agent Connect > Config; set apiKey too, since devTools lets anything "
+        'that reaches the port drive Anki.'},
+    'timeout': {'reachable': True, 'meaning':
+        'guiWebEval: the page did not answer (or its Promise did not settle) within timeoutMs. '
+        'RETRYABLE: a busy or still-loading page may answer next time.'},
 }
 
 # The one boundary rule a client cannot infer from a single response (SPEC 25,
 # revision 13): the '[code] ' prefix is NOT universal across this server.
 PLUS_ERROR_PREFIX_NOTE = (
-    "Prefixing boundary: errors from the 42 Agent Connect actions AND the dispatcher's unknown-action "
+    "Prefixing boundary: errors from the 52 Agent Connect actions AND the dispatcher's unknown-action "
     "error carry a '[code] ' prefix and populate the response's errorCode/retryable fields. "
     "EVERY OTHER error is passed through verbatim and UNPREFIXED, with errorCode: null and "
     "retryable: null — that is the ~90 UPSTREAM AnkiConnect actions, the dispatcher's api-key "
@@ -1166,6 +1233,21 @@ PLUS_RECIPES = [
                         "local-only edits to AnkiHub-managed notes: the reopened profile runs "
                         "every add-on's startup work again, AnkiHub's own sync included."),
         'example': {'action': 'restartAnki', 'params': {}},
+    },
+    # --- test bench (rev 24) ---
+    {
+        'name': 'add-on test bench',
+        'description': ("Build and debug an Anki add-on without risking a real collection "
+                        "(SPEC 36): run a SANDBOX Anki (tools/anki_sandbox.py create/start, "
+                        "offline, its own base folder and port, devTools on) - never the "
+                        "user's own profile. Loop: guiScreenshot (a PNG path; look at it), "
+                        "addonErrors (exceptions attributed to add-on folders, plus add-ons "
+                        "that failed to import), guiWindows (a dialog in the way?), "
+                        "guiWebEval (inspect the reviewer DOM), guiDialogAction (dismiss "
+                        "it), then edit the code and 'anki_sandbox.py reload' (stop, "
+                        "re-copy, start, print addonErrors). agentLog shows every write "
+                        "this API made."),
+        'example': {'action': 'addonErrors', 'params': {'limit': 5}},
     },
 ]
 

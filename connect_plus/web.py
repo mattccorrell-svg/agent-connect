@@ -166,7 +166,12 @@ class WebServer:
 
 
     def advanceClients(self):
-        self.clients = list(filter(lambda c: c.advance(), self.clients))
+        # Re-entrancy safe (SPEC 36.3, rev 24): a handler that runs a nested
+        # event loop (firstAidPick's dialog, guiWebEval's wait) re-enters
+        # advance(); clients accepted meanwhile must survive this pass.
+        clients = self.clients
+        keep = [c for c in clients if c.advance()]
+        self.clients = keep + [c for c in self.clients if c not in clients]
 
 
     def listen(self):

@@ -32,6 +32,7 @@ import anki.notes
 import aqt.gui_hooks
 
 from . import core, firstaid, util
+from . import devtools  # test bench (rev 24, SPEC 36)
 
 
 def _signature_string(method):
@@ -1697,6 +1698,11 @@ class PlusMixin:
                 core.CONFIG_PRESERVE_SUSPENDED: _effective_config_entry(
                     core.CONFIG_PRESERVE_SUSPENDED,
                     core.DEFAULT_PRESERVE_SUSPENDED_ON_RESCHEDULE),
+                # test bench (rev 24, SPEC 36): same boolean ladder
+                devtools.DEVTOOLS_CONFIG_KEY: _effective_config_entry(
+                    devtools.DEVTOOLS_CONFIG_KEY, devtools.DEFAULT_DEVTOOLS),
+                devtools.AGENT_LOG_CONFIG_KEY: _effective_config_entry(
+                    devtools.AGENT_LOG_CONFIG_KEY, devtools.DEFAULT_AGENT_LOG),
             },
             # which Anki process answered (SPEC 35): a new pid after
             # restartAnki means the reopened Anki is up
@@ -1713,3 +1719,327 @@ class PlusMixin:
                 'upstreamSource': core.DOCS_UPSTREAM_SOURCE,
             },
         }
+
+
+    # --- test bench (rev 24): SPEC 36 -------------------------------------
+    # Logic and Qt helpers live in devtools.py; these wrappers validate,
+    # gate (devTools) and shape small replies. All run on the main thread.
+
+    def _plusDevToolsOn(self):
+        try:
+            return util.setting(devtools.DEVTOOLS_CONFIG_KEY) is True
+        except Exception:
+            return False
+
+
+    def _plusGate(self, action):
+        devtools.gate(self._plusDevToolsOn(), action)
+
+
+    def _plusMainWindow(self):
+        mw = util.aqt.mw
+        if mw is None:
+            raise core.PlusError('collection_unavailable',
+                                 "Anki's main window is not up yet - retry in a moment")
+        return mw
+
+
+    def _plusAddonFolder(self, folder):
+        devtools.check_str(folder, 'folder')
+        manager = self._plusMainWindow().addonManager
+        folders = manager.allAddons()
+        if folder not in folders:
+            raise core.PlusError('not_found', 'no add-on folder {} (installed: {})'.format(
+                folder, ', '.join(devtools.capped(folders))))
+        return manager
+
+
+    def _plusIsSelf(self, folder):
+        return folder in devtools.SELF_FOLDERS or folder == __name__.split('.')[0]
+
+
+    def _plusAgentLogRecord(self, action, params, result):
+        """Called once per successful request by the dispatcher (SPEC 36.9).
+        Never raises: the audit log must not break a reply."""
+        try:
+            if not devtools.should_log(action, params):
+                return
+            try:
+                if util.setting(devtools.AGENT_LOG_CONFIG_KEY) is False:
+                    return
+            except Exception:
+                pass
+            devtools.AGENT_LOG.append(devtools.agent_log_entry(action, params, result))
+        except Exception:
+            pass
+
+
+    @plus_api()
+    def guiScreenshot(self, target='main', title=None, path=None, maxWidth=None,
+                      returnBase64=False, overlays=True):
+        mw = self._plusMainWindow()
+        devtools.check_bool(returnBase64, 'returnBase64')
+        devtools.check_bool(overlays, 'overlays')
+        if maxWidth is not None:
+            maxWidth = devtools.check_int(maxWidth, 'maxWidth', 16, 20000)
+        if title is not None and target != 'window':
+            raise core.PlusError('invalid_param', "invalid parameter: title: only with target 'window'")
+        if target == 'main':
+            widget = mw
+        elif target == 'active':
+            widget = devtools.active_window(mw)
+        elif target == 'window':
+            widget = self._plusOneWindow(devtools.check_str(title, 'title'), mw, True)
+        else:
+            raise core.PlusError('invalid_param',
+                                 "invalid parameter: target: 'main', 'active' or 'window' required")
+        out = devtools.check_screenshot_path(path) if path is not None else None
+        drawn = devtools.overlay_windows(widget, mw) if overlays else []
+        png, width, height = devtools.grab_png(widget, maxWidth, drawn)
+        if out is None:
+            out = devtools.default_screenshot_path()
+        with open(out, 'wb') as fh:
+            fh.write(png)
+        if path is None:
+            devtools.prune_screenshots()
+        result = {'path': out, 'width': width, 'height': height, 'target': target,
+                  'windowTitle': widget.windowTitle(),
+                  'overlays': [w.windowTitle() or type(w).__name__ for w in drawn]}
+        if returnBase64:
+            result['data'] = base64.b64encode(png).decode('ascii')
+        return result
+
+
+    def _plusOneWindow(self, title, mw, include_main):
+        matches = devtools.find_windows(title, mw, include_main)
+        if not matches:
+            if not include_main and devtools.find_windows(title, mw, True):
+                raise core.PlusError('validation_error', "that is Anki's main window; use "
+                                     "guiExitAnki to quit, or name a dialog")
+            raise core.PlusError('not_found', 'no visible window titled like {!r} (open: {})'.format(
+                title, ', '.join(repr(w.windowTitle()) for w in devtools.visible_windows()[:20])))
+        if len(matches) > 1:
+            raise core.PlusError('validation_error', '{} windows match {!r}: {} - be more specific'
+                                 .format(len(matches), title,
+                                         ', '.join(repr(w.windowTitle()) for w in matches[:20])))
+        return matches[0]
+
+
+    @plus_api()
+    def guiWindows(self):
+        mw = self._plusMainWindow()
+        from aqt.qt import QApplication
+        rows = [devtools.window_info(w, mw) for w in devtools.visible_windows()]
+        modal = QApplication.activeModalWidget()
+        return {'windows': rows[:devtools.WINDOWS_CAP], 'total': len(rows),
+                'truncated': len(rows) > devtools.WINDOWS_CAP, 'mainState': mw.state,
+                'activeModal': modal.windowTitle() if modal is not None else None}
+
+
+    # A short nested event loop with a hard deadline (<= 10 s) waits for the
+    # page's answer, so one call returns the value. The server keeps answering
+    # other requests meanwhile (as during firstAidPick's dialog); a second
+    # guiWebEval while one waits is refused rather than nested (SPEC 36.3).
+    @plus_api()
+    def guiWebEval(self, js, target='reviewer', timeoutMs=5000):
+        self._plusGate('guiWebEval')
+        devtools.check_str(js, 'js')
+        if len(js) > devtools.WEB_EVAL_JS_CAP:
+            raise core.PlusError('invalid_param', 'invalid parameter: js: at most {} characters'
+                                 .format(devtools.WEB_EVAL_JS_CAP))
+        timeoutMs = devtools.check_int(timeoutMs, 'timeoutMs', 1, devtools.WEB_EVAL_TIMEOUT_MAX_MS)
+        mw = self._plusMainWindow()
+        if getattr(self, '_plusWebEvalBusy', False):
+            raise core.PlusError('validation_error', 'another guiWebEval is still waiting for its '
+                                 'page - retry when it returns')
+        web, windowTitle = devtools.web_target(mw, target)
+        started = time.monotonic()
+        self._plusWebEvalBusy = True
+        try:
+            out = devtools.run_js(web, js, timeoutMs)
+        finally:
+            self._plusWebEvalBusy = False
+        if not isinstance(out, dict):
+            out = {'ok': True, 'value': out}
+        out.update({'target': target, 'windowTitle': windowTitle,
+                    'elapsedMs': int((time.monotonic() - started) * 1000)})
+        return out
+
+
+    @plus_api()
+    def guiMenuAction(self, path):
+        self._plusGate('guiMenuAction')
+        devtools.check_str(path, 'path')
+        mw = self._plusMainWindow()
+        items = devtools.menu_items(mw.form.menubar)
+        action = devtools.match_menu_path(path, items)
+        if action is None:
+            raise core.PlusError('not_found', 'no menu item {!r}; available: {}'.format(
+                path, ', '.join('/'.join(labels) for labels, _ in items[:devtools.LIST_SAMPLE_CAP])))
+        if not action.isEnabled():
+            raise core.PlusError('validation_error', 'menu item {!r} is disabled right now'.format(path))
+        labels = next(labels for labels, a in items if a is action)
+        from aqt.qt import QTimer
+        # deferred: a modal dialog it opens must not block this reply
+        QTimer.singleShot(0, action.trigger)
+        return {'path': '/'.join(labels), 'triggered': True,
+                'checkable': action.isCheckable(),
+                'checked': action.isChecked() if action.isCheckable() else None}
+
+
+    @plus_api()
+    def guiDialogAction(self, window, button=None, close=False):
+        self._plusGate('guiDialogAction')
+        devtools.check_str(window, 'window')
+        devtools.check_bool(close, 'close')
+        if (button is None) == (not close):
+            raise core.PlusError('invalid_param',
+                                 'invalid parameter: exactly one of button / close=true required')
+        mw = self._plusMainWindow()
+        target = self._plusOneWindow(window, mw, False)
+        from aqt.qt import QTimer
+        if close:
+            QTimer.singleShot(0, target.close)  # deferred, like a human's click
+            return {'window': target.windowTitle(), 'closed': True}
+        devtools.check_str(button, 'button')
+        buttons = devtools.dialog_buttons(target)
+        labels = [devtools.display_label(b.text()) for b in buttons]
+        index = devtools.match_button(button, labels)
+        if index is None:
+            raise core.PlusError('not_found', 'no single button {!r} in {!r}; buttons: {}'.format(
+                button, target.windowTitle(), ', '.join(repr(x) for x in labels[:40])))
+        if not buttons[index].isEnabled():
+            raise core.PlusError('validation_error', 'button {!r} is disabled'.format(labels[index]))
+        QTimer.singleShot(0, buttons[index].click)
+        return {'window': target.windowTitle(), 'pressed': labels[index]}
+
+
+    @plus_api()
+    def addonList(self):
+        manager = self._plusMainWindow().addonManager
+        rows = []
+        for folder in manager.allAddons():
+            meta = manager.addon_meta(folder)
+            path = manager.addonsFolder(folder)
+            rows.append({'folder': folder, 'name': meta.human_name(),
+                         'ankiwebId': meta.ankiweb_id(), 'enabled': bool(meta.enabled),
+                         'compatible': bool(meta.compatible()),
+                         'loaded': folder in sys.modules,
+                         'modifiedMs': devtools.addon_modified_ms(path),
+                         'hasConfig': os.path.isfile(os.path.join(path, 'config.json')),
+                         'version': devtools.addon_version(path, manager.addonMeta(folder))})
+        return {'addons': rows, 'total': len(rows)}
+
+
+    @plus_api()
+    def addonErrors(self, sinceMs=None, clear=False, limit=20):
+        sinceMs = devtools.check_since(sinceMs)
+        devtools.check_bool(clear, 'clear')
+        limit = devtools.check_int(limit, 'limit', 1, devtools.ERROR_LIMIT_MAX)
+        rows, total = devtools.CAPTURE.read(sinceMs, limit, clear)
+        failed = []
+        mw = util.aqt.mw
+        if mw is not None:
+            for meta in mw.addonManager.all_addon_meta():
+                if meta.enabled and meta.compatible() and meta.dir_name not in sys.modules:
+                    failed.append({'folder': meta.dir_name, 'name': meta.human_name()})
+        return {'errors': rows, 'total': total, 'truncated': total > len(rows),
+                'failedToLoad': failed, 'capturing': devtools.CAPTURE.hooked()}
+
+
+    @plus_api()
+    def addonConfig(self, folder, set=None, dryRun=False, allowNewKeys=False):
+        manager = self._plusAddonFolder(folder)
+        if set is None:
+            config = manager.getConfig(folder)
+            return {'folder': folder, 'config': config, 'hasConfig': config is not None}
+        self._plusGate('addonConfig')
+        devtools.check_bool(dryRun, 'dryRun')
+        devtools.check_bool(allowNewKeys, 'allowNewKeys')
+        if self._plusIsSelf(folder):
+            raise core.PlusError('validation_error', "Agent Connect's own config (port, apiKey, "
+                                 "devTools, agentLog) is the human's to change, in Tools > "
+                                 "Add-ons > Config")
+        newStored, after, diff = devtools.config_change(
+            folder, manager.addonConfigDefaults(folder),
+            manager.addonMeta(folder).get('config'), set, allowNewKeys)
+        live = manager.configUpdatedAction(folder)
+        result = {'folder': folder, 'config': after, 'changed': diff,
+                  'restartRecommended': bool(diff) and live is None}
+        if dryRun:
+            result['dryRun'] = True
+            return result
+        result['appliedLive'] = False
+        if diff:
+            manager.writeConfig(folder, newStored)  # the user's saved keys + these
+            if live is not None:
+                try:
+                    live(after)  # what Anki's own config editor does on Save
+                    result['appliedLive'] = True
+                except Exception as e:
+                    result['liveUpdateError'] = str(e)[:500]
+                    result['restartRecommended'] = True
+        return result
+
+
+    @plus_api()
+    def addonSetEnabled(self, folder, enabled, dryRun=False):
+        self._plusGate('addonSetEnabled')
+        manager = self._plusAddonFolder(folder)
+        devtools.check_bool(enabled, 'enabled')
+        devtools.check_bool(dryRun, 'dryRun')
+        if self._plusIsSelf(folder):
+            raise core.PlusError('validation_error', 'refusing to toggle Agent Connect itself: '
+                                 'it would cut this API off')
+        meta = manager.addon_meta(folder)
+        changed = bool(meta.enabled) != enabled
+        if enabled and changed:
+            installed = manager.allAddons()
+            clash = {d for d in meta.conflicts if d in installed and manager.isEnabled(d)}
+            clash.update(manager.allAddonConflicts().get(folder, []))
+            if clash:
+                # Anki would disable them and show a dialog; that is the human's call
+                raise core.PlusError('validation_error', '{} conflicts with enabled add-on(s): {}'
+                                     .format(folder, ', '.join(sorted(clash))))
+        if dryRun:
+            return {'folder': folder, 'dryRun': True, 'wouldChange': changed,
+                    'enabled': bool(meta.enabled)}
+        if changed:
+            manager.toggleEnabled(folder, enable=enabled)
+        return {'folder': folder, 'enabled': bool(manager.isEnabled(folder)),
+                'changed': changed, 'restartRequired': changed}
+
+
+    @plus_api()
+    def agentLog(self, limit=50, sinceMs=None):
+        limit = devtools.check_int(limit, 'limit', 1, devtools.AGENT_LOG_LIMIT_MAX)
+        sinceMs = devtools.check_since(sinceMs)
+        rows, total = devtools.AGENT_LOG.read(limit, sinceMs)
+        try:
+            enabled = util.setting(devtools.AGENT_LOG_CONFIG_KEY) is not False
+        except Exception:
+            enabled = devtools.DEFAULT_AGENT_LOG
+        return {'entries': rows, 'total': total, 'truncated': total > len(rows),
+                'enabled': enabled, 'file': devtools.AGENT_LOG_FILE}
+
+
+def _addon_path_aliases():
+    """realpath -> folder for symlinked add-on folders (a dev install), so
+    addonErrors attributes their frames too."""
+    mw = util.aqt.mw
+    if mw is None:
+        return {}
+    root = mw.addonManager.addonsFolder()
+    aliases = {}
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        real = os.path.realpath(path)
+        if real != os.path.abspath(path):
+            aliases[real] = name
+    return aliases
+
+
+def start_error_capture():
+    """Install the addonErrors hooks (once, at add-on load; SPEC 36.6)."""
+    devtools.CAPTURE.aliases_fn = _addon_path_aliases
+    devtools.CAPTURE.install()

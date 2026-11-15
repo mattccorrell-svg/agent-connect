@@ -270,7 +270,9 @@ def test2_effective_config():
 
     def eff_of(info):
         eff = info["effectiveConfig"]
-        assert set(eff) == {"suspendNewCards", "preserveSuspendedOnReschedule"}, eff
+        # revision 24 (SPEC 36) adds the test bench's devTools/agentLog rows
+        assert set(eff) == {"suspendNewCards", "preserveSuspendedOnReschedule",
+                            "devTools", "agentLog"}, eff
         for row in eff.values():
             assert set(row) == {"value", "source"}, row
             assert isinstance(row["value"], bool), row

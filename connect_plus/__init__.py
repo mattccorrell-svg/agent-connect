@@ -221,6 +221,8 @@ class AnkiConnect(plus.PlusMixin):
 
             api_return_value = methodInst(**params)
             reply = format_success_reply(version, api_return_value)
+            # SPEC 36.9 (rev 24): one audit line per successful write; never raises
+            self._plusAgentLogRecord(name, params, api_return_value)
 
         except Exception as e:
             reply = format_exception_reply(version, e)
@@ -2276,6 +2278,7 @@ if __name__ != "plugin":
         util.patch_anki_2_1_50_having_null_stdout_on_windows()
 
     Edit.register_with_anki()
+    plus.start_error_capture()  # addonErrors (SPEC 36.6, rev 24)
 
     ac = AnkiConnect()
     ac.initLogging()
