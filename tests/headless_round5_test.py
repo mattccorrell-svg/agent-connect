@@ -133,6 +133,11 @@ SIDE_EFFECTFUL = {
     "firstAidStatus", "firstAidPick", "firstAidFind",
     # revision-23 SPEC 35: quits and reopens Anki
     "restartAnki",
+    # --- tuning (rev 24): SPEC 38 preset/note-type writes (fsrsOptimize writes with apply=true)
+    "updateDeckPreset", "assignDeckPreset", "createDeckPreset", "fsrsOptimize",
+    "changeNoteType",
+    # fsrsSimulate: anki's simulator stores computed memory states on cards
+    "fsrsSimulate",
 }
 
 

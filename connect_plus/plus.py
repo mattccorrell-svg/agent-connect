@@ -32,6 +32,7 @@ import anki.notes
 import aqt.gui_hooks
 
 from . import core, firstaid, util
+from . import tuning
 
 
 def _signature_string(method):
@@ -1713,3 +1714,202 @@ class PlusMixin:
                 'upstreamSource': core.DOCS_UPSTREAM_SOURCE,
             },
         }
+
+
+    #
+    # --- tuning (rev 24): SPEC 38 — presets, FSRS optimizer/simulator jobs,
+    # note-type report, Change Note Type. Logic lives in tuning.py.
+    #
+
+    @plus_api()
+    def deckPresetReport(self, includeParams=False):
+        return tuning.deck_preset_report(self.collection(), include_params=includeParams)
+
+
+    @plus_api()
+    def updateDeckPreset(self, presetId=None, presetName=None, set=None, dryRun=False,
+                         undoLabel=None):
+        return tuning.update_deck_preset(self.collection(), preset_id=presetId,
+                                         preset_name=presetName, set_values=set,
+                                         dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def assignDeckPreset(self, deckNames=None, deckIds=None, presetId=None, presetName=None,
+                         includeSubdecks=False, dryRun=False, undoLabel=None):
+        return tuning.assign_deck_preset(self.collection(), deck_names=deckNames,
+                                         deck_ids=deckIds, preset_id=presetId,
+                                         preset_name=presetName,
+                                         include_subdecks=includeSubdecks,
+                                         dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def createDeckPreset(self, name, cloneFrom=None, dryRun=False, undoLabel=None):
+        if cloneFrom is not None and not isinstance(cloneFrom, (int, str)) \
+                or isinstance(cloneFrom, bool):
+            raise core.PlusError('invalid_param',
+                                 'invalid parameter: cloneFrom: preset id (int) or name (string) required')
+        return tuning.create_deck_preset(
+            self.collection(), name,
+            clone_from_id=cloneFrom if isinstance(cloneFrom, int) else None,
+            clone_from_name=cloneFrom if isinstance(cloneFrom, str) else None,
+            dry_run=dryRun, undo_label=undoLabel)
+
+
+    @plus_api()
+    def noteTypeReport(self, limit=200, offset=0):
+        return tuning.note_type_report(self.collection(), limit=limit, offset=offset)
+
+
+    @plus_api()
+    def changeNoteType(self, noteIds, newNoteType, fieldMap=None, templateMap=None,
+                       dryRun=False, acceptFullSync=False, allowAnkiHubNotes=False,
+                       undoLabel=None):
+        return tuning.change_note_type(self.collection(), noteIds, newNoteType,
+                                       field_map=fieldMap, template_map=templateMap,
+                                       dry_run=dryRun, accept_full_sync=acceptFullSync,
+                                       allow_ankihub_notes=allowAnkiHubNotes,
+                                       undo_label=undoLabel)
+
+
+    # FSRS jobs. The optimizer and simulator are long backend calls, so they run
+    # the way aqt runs its own background ops: mw.taskman.run_in_background with
+    # uses_collection=True (Anki's collection worker), and the HTTP answer is a
+    # jobId to poll with fsrsJobStatus. Anything that WRITES (fsrsOptimize
+    # apply=true) happens afterwards in on_done, which taskman runs on the main
+    # thread. The job dict is touched only on the main thread (like syncNow's).
+
+    def _plusFsrsJobs(self):
+        state = getattr(self, '_plusFsrsJobState', None)
+        if state is None:
+            state = self._plusFsrsJobState = {'order': [], 'jobs': {}}
+        return state
+
+
+    def _plusFsrsSubmit(self, kind, plan, work, finish):
+        state = self._plusFsrsJobs()
+        for job in state['jobs'].values():
+            if job['state'] == 'running':
+                return {'started': False, 'reason': 'job_running', 'jobId': job['jobId']}
+        collection = self.collection()
+        mw = self.window()
+        job = {'jobId': uuid.uuid4().hex[:12], 'kind': kind, 'state': 'running',
+               'startedMs': int(time.time() * 1000), 'finishedMs': None,
+               'result': None, 'error': None}
+        state['jobs'][job['jobId']] = job
+        state['order'].append(job['jobId'])
+        while len(state['order']) > FSRS_JOBS_KEPT:
+            state['jobs'].pop(state['order'].pop(0), None)
+
+        def onDone(future):
+            # main thread (marshalled by taskman)
+            try:
+                job['result'] = finish(future.result())
+                job['state'] = 'done'
+            except _FsrsJobError as e:
+                job['result'] = e.result
+                job['error'] = {'code': e.code, 'message': e.message}
+                job['state'] = 'error'
+            except core.PlusError as e:
+                job['error'] = {'code': e.code, 'message': e.message}
+                job['state'] = 'error'
+            except Exception as e:
+                job['error'] = {'code': 'internal', 'message': str(e)}
+                job['state'] = 'error'
+            finally:
+                job['finishedMs'] = int(time.time() * 1000)
+
+        mw.taskman.run_in_background(lambda: work(collection, plan), onDone,
+                                     uses_collection=True)
+        return {'started': True, 'jobId': job['jobId'], 'kind': kind}
+
+
+    @plus_api()
+    def fsrsOptimize(self, presetId=None, presetName=None, all=False, apply=False,
+                     force=False, dryRun=False, undoLabel=None):
+        for value, name in ((apply, 'apply'), (force, 'force'), (dryRun, 'dryRun')):
+            if not isinstance(value, bool):
+                raise core.PlusError('invalid_param',
+                                     'invalid parameter: {}: boolean required'.format(name))
+        if force and not apply:
+            raise core.PlusError('invalid_param',
+                                 'invalid parameter: force: only meaningful with apply=true')
+        core.sanitize_undo_label(undoLabel)  # validate before any work
+        collection = self.collection()
+        plan = tuning.fsrs_optimize_plan(collection, preset_id=presetId,
+                                         preset_name=presetName, all_presets=all)
+        if dryRun:
+            return {'dryRun': True, 'fsrsEnabled': plan['fsrsEnabled'], 'wouldOptimize': [
+                {'presetId': p['presetId'], 'name': p['name'], 'search': p['search'],
+                 'currentParamsCount': len(p['currentParams']),
+                 'ignoreRevlogsBeforeMs': p['ignoreRevlogsBeforeMs']}
+                for p in plan['presets']], 'apply': apply, 'undoEntry': None}
+
+        def finish(results):
+            syncing = getattr(self, '_plusSyncJobState', None)
+            if apply and syncing is not None and syncing.get('state') == 'syncing':
+                raise core.PlusError('sync_in_progress', 'a sync started while the optimizer '
+                                     'ran; nothing was applied - run fsrsOptimize again')
+            out = tuning.fsrs_optimize_apply(self.collection(), plan, results, apply=apply,
+                                             force=force, undo_label=undoLabel)
+            out['fsrsEnabled'] = plan['fsrsEnabled']
+            if not all and out['presets'][0]['decision'] == 'insufficient_reviews':
+                row = out['presets'][0]
+                raise _FsrsJobError('insufficient_reviews', (
+                    "Anki's optimizer found too little review history in preset {!r} ({} "
+                    'trainable reviews) to fit parameters; nothing was changed. Keep '
+                    'reviewing (or check ignoreRevlogsBeforeDate / the preset search).').format(
+                        row['name'], row['reviewCount']), out)
+            return out
+
+        return self._plusFsrsSubmit('fsrsOptimize', plan, tuning.fsrs_optimize_compute, finish)
+
+
+    @plus_api()
+    def fsrsSimulate(self, presetId=None, presetName=None, desiredRetention=None, days=365,
+                     newCardsPerDay=None, reviewsPerDay=None, additionalNewCards=0,
+                     series='none'):
+        collection = self.collection()
+        if desiredRetention is None:
+            config = tuning.resolve_preset(collection, presetId, presetName)
+            desiredRetention = round(config.config.desired_retention, 4)
+        plan = tuning.fsrs_simulate_plan(
+            collection, preset_id=presetId, preset_name=presetName,
+            desired_retention=desiredRetention, days=days, new_cards_per_day=newCardsPerDay,
+            reviews_per_day=reviewsPerDay, additional_new_cards=additionalNewCards,
+            series=series)
+        return self._plusFsrsSubmit('fsrsSimulate', plan, tuning.fsrs_simulate_run,
+                                    lambda result: result)
+
+
+    # guarded like the rest (refused, retryable, while a sync runs) although it
+    # reads only this add-on's job dict: the sync guard's exempt set stays the four
+    # actions that drive or observe the sync itself
+    @plus_api()
+    def fsrsJobStatus(self, jobId=None):
+        state = self._plusFsrsJobs()
+        if jobId is None:
+            if not state['order']:
+                raise core.PlusError('not_found', 'no FSRS job has run since Anki started')
+            jobId = state['order'][-1]
+        if not isinstance(jobId, str):
+            raise core.PlusError('invalid_param', 'invalid parameter: jobId: string required')
+        job = state['jobs'].get(jobId)
+        if job is None:
+            raise core.PlusError('not_found', 'FSRS job was not found (only the last {} are '
+                                 'kept, and none survive a restart): {}'.format(FSRS_JOBS_KEPT, jobId))
+        return dict(job)
+
+
+FSRS_JOBS_KEPT = 10
+
+
+class _FsrsJobError(Exception):
+    """A job that finished with a coded failure AND a result worth keeping."""
+
+    def __init__(self, code, message, result):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.result = result

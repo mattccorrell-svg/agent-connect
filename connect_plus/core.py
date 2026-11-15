@@ -147,6 +147,25 @@ PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "firstAidPage",
                 # quit Anki and reopen it (macOS) so add-on changes load without a human; poll plusInfo's instance.pid
                 "restartAnki",
+                # --- tuning (rev 24) ---
+                # every options preset: key settings, FSRS on/params, decks using it (read-only)
+                "deckPresetReport",
+                # validated preset edit with old->new diff and dryRun; one undoable deck-options Save
+                "updateDeckPreset",
+                # point decks (optionally + subdecks) at a preset; filtered decks refused; one undo entry
+                "assignDeckPreset",
+                # new preset (defaults or cloned) with dryRun, undo, name-collision refusal
+                "createDeckPreset",
+                # Anki's own FSRS optimizer as a background job; applies only better params (apply=true)
+                "fsrsOptimize",
+                # Anki's own FSRS workload simulator per desired retention, as a background job (settings untouched)
+                "fsrsSimulate",
+                # poll an fsrsOptimize/fsrsSimulate job (reads only the add-on's job state)
+                "fsrsJobStatus",
+                # note types: counts, fields, templates, sort field, clones, unused, AnkiHub-managed (read-only)
+                "noteTypeReport",
+                # Browse > Change Note Type: explicit maps, data-loss dry run, full-sync + AnkiHub guards
+                "changeNoteType",
                 "plusInfo"]
 # One-line summaries served by plusInfo's actionDocs (SPEC 4.9): the
 # discoverability surface for LLM callers. Keep every PLUS_ACTIONS name
@@ -193,6 +212,16 @@ PLUS_ACTION_SUMMARIES = {
     "firstAidFind": "Map AnKing First Aid tags ('#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma', with or without a trailing '::Extra'; at most 100 per call) to pages of the user's own First Aid PDF, by text search (UBridge's matcher: a numbered topic is placed IN ORDER with its section's other topics, read once from the collection's own #FirstAid tags, so a name on an earlier flowchart page doesn't win). pages[tag] is {page (0-based), label (the number printed on that page)} or null (not a First Aid topic tag, or no page has it). While the index isn't ready, pages is {} — poll firstAidStatus; like it, this starts indexing a chosen PDF that isn't indexed yet. near is how many pages a viewer may turn to either side of a topic's own. Never touches the network; reads the collection's tag list only.",
     "firstAidPage": "Draw ONE page of the user's First Aid PDF as a PNG, 1400 px wide (UBridge's renderer), with the tag's headings lightly highlighted when 'tag' (a First Aid tag, as for firstAidFind) is given. A page outside the PDF is [invalid_param]; no PDF chosen, or the file gone, is [not_found]; a PDF this Anki can't draw is [unsupported_format]. Read-only: drawn in memory and returned, never written to disk, and it starts no indexing.",
     "restartAnki": "Quit Anki and open it again (macOS only), so add-on changes load without a human restarting it. Answers first, then Anki closes about half a second later through its normal quit path (the collection is saved as on any quit) and a small helper process reopens the same Anki app once the old one has exited. syncOnClose=false (default) skips only the close-time AnkiWeb sync; the reopened profile still runs Anki's own sync-on-open when auto sync is on (reported as reopenSyncs), and every add-on's startup work runs again (AnkiHub's sync on startup included, if you turned it on). To wait for it: poll plusInfo until instance.pid differs from the pid this returned (connection refused in between is normal). An Add window with unsaved input makes Anki ask the human before closing; if they cancel, Anki stays open and nothing reopens. A second call while one is pending returns {scheduled: false, reason: 'already_scheduled'}. dryRun=true reports what would happen and does nothing.",
+    # --- tuning (rev 24) ---
+    "deckPresetReport": "Read-only: every deck options preset with the settings updateDeckPreset can change (new/day, reviews/day, learning/relearning steps, max interval, desired retention, bury, gather/sort/review order, leech, graduating intervals), FSRS params present (count + version; includeParams=true lists them), and the decks using it (count + first 20 names). fsrsEnabled is collection-level.",
+    "updateDeckPreset": "Change settings of ONE preset (presetId or presetName) through the deck options Save path (update_deck_configs): validated set {camelCase keys}, unknown keys and out-of-range values refused with the supported list, old->new diff, dryRun, one undo entry. Unlike upstream saveDeckConfig it never wipes Anki's undo history. No-op sets write nothing.",
+    "assignDeckPreset": "Point decks (deckNames or deckIds; includeSubdecks=true also their regular subdecks, like Save to All Subdecks) at a preset, one undo entry, dryRun lists what would move. Filtered decks are refused (they have no preset). Uses the options screen's own Save, so (as in Anki) new cards are re-positioned when the preset's new-card insertion order differs.",
+    "createDeckPreset": "Add a preset from Anki's defaults or cloneFrom (preset id or name), one undo entry, dryRun. Refuses a name already taken (case-insensitive) instead of creating a second preset with the same name; upstream cloneDeckConfigId does neither check and wipes the undo history. No deck is assigned.",
+    "fsrsOptimize": "Anki's own FSRS optimizer (Options > Optimize: same search, ignore-before date, relearning-step count) for one preset or all=true, run as a background job: returns {jobId}; poll fsrsJobStatus. Result per preset: reviewCount, currentParams, newParams, evaluation (log loss + RMSE, current vs new) and decision apply|keep_current|insufficient_reviews. Writes only with apply=true, only params that evaluate better (force=true overrides), as one undo entry. dryRun=true returns the plan without running. One preset with too little history ends the job with error code insufficient_reviews.",
+    "fsrsSimulate": "Anki's own FSRS workload simulator (the deck options simulator) for one preset at one or more desiredRetention values (default: the preset's own), run as a background job: returns {jobId}; poll fsrsJobStatus. Per retention: total/avg/peak reviews, minutes, new cards, last-30-day averages, memorized at end; series='weekly'|'daily' adds per-period arrays. Optional newCardsPerDay/reviewsPerDay/additionalNewCards what-ifs. Changes no settings or schedules, but like Anki's own simulator it stores computed FSRS memory states on the simulated cards (see preserves).",
+    "fsrsJobStatus": "Poll an FSRS job: {jobId, kind, state running|done|error, startedMs, finishedMs, result, error {code, message}}. jobId omitted = the latest job. Jobs live in memory (last 10, lost on restart).",
+    "noteTypeReport": "Read-only: note types with note and card counts, fields, templates, sort field, kind (standard/cloze), cloneOf (Anki's 'Name-1a2b3' import clones), unused, ankihubManaged (has an ankihub_id field). Paged with limit/offset; total, truncated, unused and clone counts.",
+    "changeNoteType": "Browse > Notes > Change Note Type for noteIds that share ONE note type. fieldMap {oldField: newField|null} and (between two standard types) templateMap {oldTemplate: newTemplate|null} must list every current name on a real run; dryRun=true without them shows Anki's suggested maps. The dry run counts the data loss: non-empty fields dropped, cards deleted (templates removed). SCHEMA CHANGE: the next AnkiWeb sync is a one-way full sync, so a real run refuses with [validation_error] (message names the full sync) unless acceptFullSync=true. Notes of an AnkiHub-managed type (ankihub_id field) are refused unless allowAnkiHubNotes=true. One undo entry, which also clears the full-sync mark if nothing else changed the schema.",
     "plusInfo": "Name/version/specRevision/action list plus per-action actionDocs (summary + params + returns, plus 'preserves' on side-effectful actions: what the action does NOT touch), an 'errorCodes' map, 'effectiveConfig' (the SPEC 27 knobs resolved for THIS install at call time, each {value, source}), 'instance' (this Anki process's pid and when Agent Connect loaded, so a caller can tell a restarted Anki from the old one), and a 'recipes' list of named call patterns; works before a profile is open.",
 }
 
@@ -518,6 +547,66 @@ PLUS_ACTION_RETURNS = {
         "reason: 'already_scheduled', pid} while one is pending (a normal response, NOT an "
         "error). dryRun=true: {dryRun: true, wouldRestart: true, pid, relaunch, syncOnClose, "
         "reopenSyncs, giveUpSecs}, nothing done.",
+    # --- tuning (rev 24) ---
+    "deckPresetReport":
+        "{fsrsEnabled: bool, presets: [{id, name, newPerDay, reviewsPerDay, learningSteps: "
+        "[minutes], relearningSteps: [minutes], maximumInterval, desiredRetention, buryNew, "
+        "buryReviews, buryInterdayLearning, newCardGatherPriority, newCardSortOrder, "
+        "reviewOrder, leechThreshold, leechAction, graduatingIntervalGood, "
+        "graduatingIntervalEasy, minimumLapseInterval, fsrsParamsVersion: 6|5|4|null, "
+        "fsrsParamsCount: int, fsrsParams?: [number] (includeParams=true), decks: {total, "
+        "names: [str] (first 20), truncated}}], total: int, supportedKeys: [str]}",
+    "updateDeckPreset":
+        "{presetId, name, changed: [{key, old, new}], undoEntry: str|null} — changed is "
+        "re-read after the save; [] with undoEntry null when every value already matched "
+        "(nothing written). dryRun=true: {presetId, name, wouldChange: [{key, old, new}], "
+        "undoEntry: null}.",
+    "assignDeckPreset":
+        "{presetId, name, assigned: [{deck, deckId, oldPresetId, newPresetId}], alreadyUsing: "
+        "[deck name], allLanded: bool (post-check), undoEntry: str|null} — undoEntry null and "
+        "assigned [] when every deck already used the preset. dryRun=true: {presetId, name, "
+        "wouldAssign: [{deck, deckId, oldPresetId}], alreadyUsing, undoEntry: null}.",
+    "createDeckPreset":
+        "{presetId: int, name, clonedFrom: str|null (null = Anki's defaults), settings: "
+        "{deckPresetReport keys}, undoEntry: str}. dryRun=true: {wouldCreate: name, "
+        "clonedFrom, settings, undoEntry: null}.",
+    "fsrsOptimize":
+        "{started: true, jobId: str, kind: 'fsrsOptimize'} | {started: false, reason: "
+        "'job_running', jobId} (one FSRS job at a time). The job's result (fsrsJobStatus): "
+        "{fsrsEnabled, presets: [{presetId, name, search, reviewCount (trainable reviews), "
+        "currentParams: [number], newParams: [number], healthCheckPassed?, evaluation: "
+        "{current: {logLoss, rmse}, new: {logLoss, rmse}, currentIs: 'preset'|"
+        "'fsrs_defaults'}|null, decision: 'apply'|'keep_current'|'insufficient_reviews', "
+        "applied: bool}], applied: [presetId], undoEntry: str|null}. dryRun=true (synchronous, "
+        "nothing run): {dryRun: true, fsrsEnabled, wouldOptimize: [{presetId, name, search, "
+        "currentParamsCount, ignoreRevlogsBeforeMs}], apply, undoEntry: null}.",
+    "fsrsSimulate":
+        "{started: true, jobId, kind: 'fsrsSimulate'} | {started: false, reason: "
+        "'job_running', jobId}. The job's result: {presetId, name, search, paramsSource: "
+        "'preset'|'fsrs_defaults', currentDesiredRetention, days, newCardsPerDay, "
+        "reviewsPerDay, additionalNewCards, results: [{desiredRetention, totalReviews, "
+        "totalNewCards, totalMinutes, avgReviewsPerDay, avgMinutesPerDay, peakReviewsPerDay, "
+        "last30AvgReviewsPerDay, last30AvgMinutesPerDay, memorizedAtEnd, series?: {reviews, "
+        "newCards, minutes} (weekly sums or daily values)}]}.",
+    "fsrsJobStatus":
+        "{jobId, kind: 'fsrsOptimize'|'fsrsSimulate', state: 'running'|'done'|'error', "
+        "startedMs, finishedMs: int|null, result: object|null (the action's job result; kept "
+        "on insufficient_reviews too), error: {code, message}|null} — job error codes: "
+        "insufficient_reviews, sync_in_progress, validation_error (preset changed while the "
+        "optimizer ran), batch_reverted, internal.",
+    "noteTypeReport":
+        "{noteTypes: [{id, name, kind: 'standard'|'cloze', noteCount, cardCount, fields: [str], "
+        "templates: [str], sortField: str|null, cloneOf: str|null, ankihubManaged: bool, "
+        "unused: bool}], total, truncated, unused: int, clones: int} — name-sorted, paged by "
+        "limit (default 200)/offset.",
+    "changeNoteType":
+        "{noteCount, from: {id, name}, to: {id, name}, fieldMap: {old: new|null}, "
+        "fieldMapSource: 'caller'|'anki_suggestion', templateMap: {old: new|null}|null (null "
+        "unless both types are standard), templateMapSource, newFieldsLeftEmpty: [str], "
+        "fieldsDropped: [{field, notesWithContent}], cardsToDelete, reviewCardsToDelete, "
+        "revlogRowsOfDeletedCards, warnings: [str] (DATA LOSS lines), fullSyncRequired: true, "
+        "fullSyncAlreadyPending: bool, undoEntry} — a real run adds changed (notes now of the "
+        "new type, post-check) and cardsDeleted (post-check); dryRun has undoEntry null.",
     "plusInfo":
         "{name: str, version: str, specRevision: int (the SPEC revision this build "
         "implements; version's minor moves whenever DEFAULT BEHAVIOR does, so a cached "
@@ -720,6 +809,45 @@ PLUS_ACTION_PRESERVES = {
         "sync on startup, if enabled, which can replace local-only edits to AnkiHub-managed "
         "notes. An Add window holding unsaved input makes Anki ask the human first; cancelling "
         "keeps Anki open and nothing reopens.",
+    # --- tuning (rev 24) ---
+    "updateDeckPreset":
+        "Every other preset, every deck's preset assignment and its own limits, and the "
+        "collection-level options (FSRS on/off, limits behaviour) — passed back unchanged to "
+        "the Save op and post-checked in tests. Notes, tags, flags and suspension untouched. "
+        "Card rows too, except FSRS memory states (probe-verified; Anki's own Save does the "
+        "same, inside the same undo entry): with FSRS on, changing fsrsParams or "
+        "desiredRetention rewrites the stored memory state (stability, difficulty, desired "
+        "retention) of the preset's cards; with FSRS off, changing fsrsParams clears any "
+        "stored memory states (those cards' mod moves). Due dates are never rescheduled "
+        "(fsrsReschedule is always off); sort and gather orders only affect future queues.",
+    "assignDeckPreset":
+        "Every preset's settings, every other deck's assignment and all limits, the "
+        "collection-level options; notes, tags, flags, suspension. Like Anki's Save, NOT "
+        "preserved (probe-verified): when the new preset's new-card INSERTION order (due vs "
+        "random, set in Anki's options) differs, the moved decks' new cards are re-positioned; "
+        "with FSRS on, their memory states follow the new preset (no due-date rescheduling).",
+    "createDeckPreset":
+        "Everything except the new preset row: no deck is assigned to it, no other preset "
+        "or deck changes (post-checked in tests).",
+    "fsrsOptimize":
+        "With apply=false (default) or dryRun=true: everything — the optimizer and the "
+        "evaluation only read review history. With apply=true: only the applied presets' "
+        "FSRS params change (other settings, other presets, decks, notes untouched); with "
+        "FSRS on, Anki recomputes memory states for those presets' cards in the same undo "
+        "entry, never their due dates.",
+    "fsrsSimulate":
+        "Scheduling, due dates, queues, card mod/usn, notes, presets, the undo stack. NOT "
+        "preserved (probe-verified; Anki's own simulator in the options screen does the "
+        "same): the simulator stores the FSRS memory states it computes (stability, "
+        "difficulty) in the data of the preset's reviewed cards, recomputed with the "
+        "simulated params; no undo entry, no mod/usn bump, so it does not sync. With FSRS "
+        "off nothing reads those states.",
+    "changeNoteType":
+        "Note ids, GUIDs, tags, and the scheduling, flags, suspension and deck of every card "
+        "that survives (a kept card may move to a new template ordinal). NOT preserved: the "
+        "content of unmapped fields, cards of removed templates (deleted with their "
+        "scheduling; their revlog rows stay in the database), and the collection schema "
+        "mark — the next sync is a full sync unless the change is undone first.",
 }
 
 DOCS_UPSTREAM = "https://foosoft.net/projects/anki-connect/"
@@ -842,7 +970,10 @@ PLUS_ERROR_CODE_DOCS = {
         'under a filtered parent, or matching zero gatherable cards — nothing is created), '
         'AnkiHub HTTP 400, note already on AnkiHub, firstAidPick while its file dialog is '
         'already open (answer that dialog first), and restartAnki off macOS (quit and reopen '
-        'Anki by hand there).'},
+        'Anki by hand there). Revision 24 (SPEC 38): assignDeckPreset on a filtered deck, an '
+        'ambiguous preset name, and changeNoteType refusals — notes spanning several note '
+        'types, an AnkiHub-managed note type without allowAnkiHubNotes=true, and a real run '
+        'without acceptFullSync=true (a schema change makes the next sync a full sync).'},
     'incompatible_ankihub_addon': {'reachable': True, 'meaning':
         'The AnkiHub add-on is missing, disabled, was not loaded this session, or has drifted '
         'from the version this bridge was tested against. The bridge is unusable either way.'},
@@ -861,7 +992,7 @@ PLUS_ERROR_CODE_DOCS = {
 # The one boundary rule a client cannot infer from a single response (SPEC 25,
 # revision 13): the '[code] ' prefix is NOT universal across this server.
 PLUS_ERROR_PREFIX_NOTE = (
-    "Prefixing boundary: errors from the 42 Agent Connect actions AND the dispatcher's unknown-action "
+    "Prefixing boundary: errors from the 51 Agent Connect actions AND the dispatcher's unknown-action "
     "error carry a '[code] ' prefix and populate the response's errorCode/retryable fields. "
     "EVERY OTHER error is passed through verbatim and UNPREFIXED, with errorCode: null and "
     "retryable: null — that is the ~90 UPSTREAM AnkiConnect actions, the dispatcher's api-key "
@@ -1166,6 +1297,21 @@ PLUS_RECIPES = [
                         "local-only edits to AnkiHub-managed notes: the reopened profile runs "
                         "every add-on's startup work again, AnkiHub's own sync included."),
         'example': {'action': 'restartAnki', 'params': {}},
+    },
+    # --- tuning (rev 24) ---
+    {
+        'name': 'tune workload',
+        'description': ("Answer 'what happens to my workload if I change retention?' "
+                        "(SPEC 38). deckPresetReport -> pick the preset and note its "
+                        "desiredRetention. fsrsSimulate with a few retentions, e.g. "
+                        "[0.85, 0.9, 0.95], then poll fsrsJobStatus until state is done. "
+                        "Present the tradeoff in plain numbers: average reviews and "
+                        "minutes per day, and memorizedAtEnd, per retention. Only on the "
+                        "user's explicit word: updateDeckPreset {set: {desiredRetention}} "
+                        "(dryRun=true first shows the diff). Never change a preset "
+                        "without that go-ahead."),
+        'example': {'action': 'fsrsSimulate',
+                    'params': {'presetName': 'Default', 'desiredRetention': [0.85, 0.9, 0.95]}},
     },
 ]
 
