@@ -133,6 +133,9 @@ SIDE_EFFECTFUL = {
     "firstAidStatus", "firstAidPick", "firstAidFind",
     # revision-23 SPEC 35: quits and reopens Anki
     "restartAnki",
+    # doctor (rev 24, SPEC 37): tags, Check Database, Check Media, media trash
+    "findDuplicateNotes", "checkDatabase", "checkMedia", "trashUnusedMedia",
+    "restoreTrashedMedia",
     # --- tuning (rev 24): SPEC 38 preset/note-type writes (fsrsOptimize writes with apply=true)
     "updateDeckPreset", "assignDeckPreset", "createDeckPreset", "fsrsOptimize",
     "changeNoteType",

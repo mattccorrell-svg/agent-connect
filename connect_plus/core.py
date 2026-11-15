@@ -147,6 +147,25 @@ PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "firstAidPage",
                 # quit Anki and reopen it (macOS) so add-on changes load without a human; poll plusInfo's instance.pid
                 "restartAnki",
+                # --- doctor (rev 24) --- SPEC 37, logic in mechanic.py
+                # one-call "under the hood" summary: versions, sizes, deck tree counts, note types, presets (read-only)
+                "collectionOverview",
+                # read-only health report: findings with severity, capped sample ids and the action that fixes each
+                "collectionDoctor",
+                # Anki's Browse > Find Duplicates as data; optional 'duplicate' tagging as one undoable batch
+                "findDuplicateNotes",
+                # leech cards with lapses, ease/difficulty, last review and short stripped fields (read-only)
+                "leechReport",
+                # Anki's Tools > Check Database, after a backup; reports problems and full-sync truth
+                "checkDatabase",
+                # Anki's Tools > Check Media (it renames bad file names and clears undo); dryRun = read-only scan
+                "checkMedia",
+                # move unused media to Anki's media trash (recoverable); refuses anything still referenced
+                "trashUnusedMedia",
+                # Check Media > Restore Deleted: bring trashed media back
+                "restoreTrashedMedia",
+                # review + learning due per day for the next N days, plus overdue now (read-only)
+                "workloadForecast",
                 # --- tuning (rev 24) ---
                 # every options preset: key settings, FSRS on/params, decks using it (read-only)
                 "deckPresetReport",
@@ -212,6 +231,16 @@ PLUS_ACTION_SUMMARIES = {
     "firstAidFind": "Map AnKing First Aid tags ('#AK_Step1_v12::#FirstAid::14_Renal::04_Pathology::21_Nephroblastoma', with or without a trailing '::Extra'; at most 100 per call) to pages of the user's own First Aid PDF, by text search (UBridge's matcher: a numbered topic is placed IN ORDER with its section's other topics, read once from the collection's own #FirstAid tags, so a name on an earlier flowchart page doesn't win). pages[tag] is {page (0-based), label (the number printed on that page)} or null (not a First Aid topic tag, or no page has it). While the index isn't ready, pages is {} — poll firstAidStatus; like it, this starts indexing a chosen PDF that isn't indexed yet. near is how many pages a viewer may turn to either side of a topic's own. Never touches the network; reads the collection's tag list only.",
     "firstAidPage": "Draw ONE page of the user's First Aid PDF as a PNG, 1400 px wide (UBridge's renderer), with the tag's headings lightly highlighted when 'tag' (a First Aid tag, as for firstAidFind) is given. A page outside the PDF is [invalid_param]; no PDF chosen, or the file gone, is [not_found]; a PDF this Anki can't draw is [unsupported_format]. Read-only: drawn in memory and returned, never written to disk, and it starts no indexing.",
     "restartAnki": "Quit Anki and open it again (macOS only), so add-on changes load without a human restarting it. Answers first, then Anki closes about half a second later through its normal quit path (the collection is saved as on any quit) and a small helper process reopens the same Anki app once the old one has exited. syncOnClose=false (default) skips only the close-time AnkiWeb sync; the reopened profile still runs Anki's own sync-on-open when auto sync is on (reported as reopenSyncs), and every add-on's startup work runs again (AnkiHub's sync on startup included, if you turned it on). To wait for it: poll plusInfo until instance.pid differs from the pid this returned (connection refused in between is normal). An Add window with unsaved input makes Anki ask the human before closing; if they cancel, Anki stays open and nothing reopens. A second call while one is pending returns {scheduled: false, reason: 'already_scheduled'}. dryRun=true reports what would happen and does nothing.",
+    # --- doctor (rev 24) ---
+    "collectionOverview": "One-call 'under the hood' summary (read-only): Anki version, scheduler, FSRS on/off, collection and media sizes, note/card totals, deck tree with due/suspended/total counts, note types with note counts, presets with the decks using them, tag count, last modified. Lists capped at limit, each with its true total.",
+    "collectionDoctor": "Read-only health report of the whole collection (or one deck's subtree): findings [{check, kind, severity error|warn|info, count, summary, sampleIds (capped at sampleLimit), fix: {action, params}, manualHint}]. Checks: databaseIntegrity, missingMedia, brokenClozes, emptyCards, duplicateNotes, emptyFirstField, largeFields, leeches, deckPresets, overdue, filteredDecks, emptyDecks, noteTypes, unusedTags, unusedMedia, largeMedia; pass checks=[...] for a subset. A clean collection returns no findings.",
+    "findDuplicateNotes": "Anki's Browse > Notes > Find Duplicates as data: groups of notes sharing the same (HTML-stripped) value in fieldName, optionally within a search. tagDuplicates=true adds the GUI's own 'duplicate' tag to every listed note as one undoable batch (dryRun previews).",
+    "leechReport": "Read-only list of leech cards (Anki's 'leech' tag, or lapses at the home preset's leech threshold; minLapses overrides) with lapses, ease or FSRS difficulty, last review and short stripped fields, for rewriting. Most-lapsed first.",
+    "checkDatabase": "Anki's own Tools > Check Database, after taking a backup (refuses to run without one). Reports Anki's problem lines, the backup path, and whether the next sync must be a FULL sync. Not undoable (Anki clears the undo stack): the backup is the way back. dryRun runs only the read-only checks that predict it.",
+    "checkMedia": "Anki's own Tools > Check Media: missing and unused files (capped lists + counts). The real check MUTATES: it renames files with invalid names and turns pasted base64 (data:) images into media files, rewriting the notes involved, and clears the undo stack; renamed/notesModified report exactly that. dryRun=true is a read-only scan that predicts it.",
+    "trashUnusedMedia": "Move unused media files (all, or the names given) into Anki's media trash, where Check Media > Restore Deleted (restoreTrashedMedia) brings them back. Refuses the whole call if any name is still referenced. Not on Anki's undo stack. dryRun lists exactly what would move, with bytes.",
+    "restoreTrashedMedia": "Check Media > Restore Deleted: move every file in Anki's media trash back into the media folder (a name taken by a different file is restored under a hashed name, reported in renamedOnConflict). dryRun lists the trash.",
+    "workloadForecast": "Read-only: review and learning cards due per day for the next N days (from each card's due date; no daily limits applied, no simulation, new cards excluded), plus how many are overdue now.",
     # --- tuning (rev 24) ---
     "deckPresetReport": "Read-only: every deck options preset with the settings updateDeckPreset can change (new/day, reviews/day, learning/relearning steps, max interval, desired retention, bury, gather/sort/review order, leech, graduating intervals), FSRS params present (count + version; includeParams=true lists them), and the decks using it (count + first 20 names). fsrsEnabled is collection-level.",
     "updateDeckPreset": "Change settings of ONE preset (presetId or presetName) through the deck options Save path (update_deck_configs): validated set {camelCase keys}, unknown keys and out-of-range values refused with the supported list, old->new diff, dryRun, one undo entry. Unlike upstream saveDeckConfig it never wipes Anki's undo history. No-op sets write nothing.",
@@ -644,6 +673,63 @@ PLUS_ACTION_RETURNS = {
         "ms when Agent Connect loaded, about when Anki started)} — a different pid means Anki "
         "restarted (SPEC 35). recipes: [{name, description, example}], docs: {plus, upstream, "
         "upstreamSource}} With detail='brief': {name, version, specRevision, apiVersion, detail: 'brief', actions: {action: one-line summary}, recipes: [name], effectiveConfig, instance, next: str}. With actions=[...]: {name, version, specRevision, apiVersion, actionDocs for just those, upstreamActions?: {action: {params, docs}}, errorCodes: {code: {retryable}}, errorPrefixNote, recipes: [only those naming them]}.",
+    # --- doctor (rev 24) ---
+    "collectionOverview":
+        "{ankiVersion, scheduler: 'v3', fsrs: bool, today: 'YYYY-MM-DD', collectionBytes, media: "
+        "{files, bytes, subfolders, trashFiles, trashBytes}, notes, cards, cardsByQueue: {new, "
+        "learning, review, suspended, buried}, decks: [{name, new, learn, review, suspended, total, "
+        "filtered?}] (top levels first; due counts are Anki's deck-list numbers, limits applied; "
+        "suspended/total include subdecks), deckTotal, decksTruncated, noteTypes: [{name, notes, "
+        "cloze}], noteTypeTotal, noteTypesTruncated, presets: [{name, id, deckCount, decks (first 5), "
+        "newPerDay, reviewsPerDay}], presetTotal, presetsTruncated, tags: int, lastModifiedMs, "
+        "lastSyncMs, schemaModifiedMs, elapsedMs}",
+    "collectionDoctor":
+        "{scope: deckName|null, checks: [run], findings: [{check, kind, severity, count, summary, "
+        "idType: note|card|deck|file|tag|notetype|preset, sampleIds (first sampleLimit; names for "
+        "non-note/card types), truncated, fix: {action, params}|null, manualHint: str|null, "
+        "breakdown?: {key: count}}], counts: {error, warn, info}, healthy: bool (no error/warn), "
+        "notesInScope, elapsedMs, collectionWide?: [checks that ignored the deck scope]} — "
+        "findings sorted error > warn > info. fix params come in their dry-run form where the "
+        "action has one: run it, read the preview, then repeat with dryRun=false.",
+    "findDuplicateNotes":
+        "{groups: [{value (stripped, first 120 chars), noteIds}] (largest first, first limit), "
+        "totalGroups, totalNotes, truncated, undoEntry: null} — with tagDuplicates=true also {tag, "
+        "alreadyTagged, tagged, undoEntry} (dryRun: wouldTag instead of tagged, undoEntry null). "
+        "Tagging covers EVERY duplicate note, not just the returned groups.",
+    "leechReport":
+        "{cards: [{cardId, noteId, deck (home), lapses, reps, suspended, tagged (has the leech "
+        "tag), lastReviewMs|null, fields: {name: short stripped text} (first two non-empty), "
+        "difficultyPct + stabilityDays (FSRS) or easePct (SM-2)}], total, truncated, threshold: "
+        "{minLapses, perPreset}}",
+    "checkDatabase":
+        "{ok: bool (Anki found nothing to fix), problems: [Anki's lines], backupPath, backupCreated "
+        "(false = nothing changed since the newest backup, which backupPath names), schemaChanged "
+        "(this run forced a full sync), fullSyncRequired (the next sync must be full, including "
+        "for reasons that predate this run, e.g. never synced), undoEntry: null, elapsedMs} — "
+        "dryRun=true: {dryRun: true, wouldBackup: true, predicted: [doctor findings], "
+        "fullSyncLikely, fullSyncRequiredNow, undoEntry: null}.",
+    "checkMedia":
+        "{missing: [name], missingCount, missingNoteIds, missingNoteCount, unused: [name], "
+        "unusedCount, renamed: [{from, to}], renamedCount, notesModified, haveTrash, "
+        "schemaChanged, truncated, undoEntry: null} (lists capped at limit) — dryRun=true: "
+        "{dryRun: true, missing..., unused..., unusedBytes, wouldRename: [name], "
+        "wouldRenameCount, wouldExtractInlineNotes (notes with pasted data: images the real "
+        "check turns into media files), emptyFiles, subfolders, haveTrash, truncated, "
+        "undoEntry: null}.",
+    "trashUnusedMedia":
+        "{trashed: [name], trashedCount, bytes, truncated, notMoved: [name], skipped: [{name, "
+        "reason}], trashFolder, recoverWith: 'restoreTrashedMedia', undoEntry: null} — dryRun=true: "
+        "{dryRun: true, wouldTrash: [name], count, bytes, truncated, skipped, trashFolder, "
+        "undoEntry: null}. A referenced name refuses the whole call ([validation_error]).",
+    "restoreTrashedMedia":
+        "{restored: [name], restoredCount, alreadyPresent (identical copies dropped), "
+        "renamedOnConflict: [{from, to}], stillInTrash, truncated, undoEntry: null} — "
+        "dryRun=true: {dryRun: true, wouldRestore: [name], count, bytes, conflicts: [name], "
+        "conflictCount, truncated, undoEntry: null}.",
+    "workloadForecast":
+        "{startDate: 'YYYY-MM-DD' (today, rollover-aware), days, review: [int per day], "
+        "learning: [int per day], overdue: {review, learning}, total} — day 0 is today; suspended, "
+        "buried and new cards are not counted.",
 }
 
 
@@ -829,6 +915,33 @@ PLUS_ACTION_PRESERVES = {
         "sync on startup, if enabled, which can replace local-only edits to AnkiHub-managed "
         "notes. An Add window holding unsaved input makes Anki ask the human first; cancelling "
         "keeps Anki open and nothing reopens.",
+    # --- doctor (rev 24) ---
+    "findDuplicateNotes":
+        "Read-only unless tagDuplicates=true; then only the duplicate notes' tag lists change "
+        "(one tag appended, already-tagged notes untouched): fields, scheduling, suspension, "
+        "flags, deck assignment, note ids, GUIDs and the card set are untouched.",
+    "checkDatabase":
+        "Nothing Anki's check does not touch: it is Anki's own Check Database, which repairs "
+        "what it finds (deletes cards with no note or no template, fixes field counts, recreates "
+        "missing decks/note types, regenerates missing cards) and may mark the schema changed "
+        "(next sync is FULL). NOT preserved: the undo stack is cleared. A backup is taken first "
+        "and is the way back.",
+    "checkMedia":
+        "Note content, scheduling, suspension, flags, tags, deck assignment, note ids, GUIDs — "
+        "EXCEPT that Anki's check renames media files with invalid names and rewrites the "
+        "referencing notes' fields to match, and extracts pasted data: images into new media "
+        "files, rewriting those fields too (all counted in notesModified). NOT preserved: "
+        "the undo stack is cleared and the collection's modified time moves. No file is deleted "
+        "or trashed.",
+    "trashUnusedMedia":
+        "The entire collection (no note, card, deck or tag changes) and every referenced media "
+        "file — referenced names are refused. Files move to the media trash, not deleted; the "
+        "next media sync removes them from AnkiWeb like Check Media's Delete Unused does. Not on "
+        "the undo stack: restoreTrashedMedia is the way back.",
+    "restoreTrashedMedia":
+        "The entire collection and every file already in the media folder (a name clash restores "
+        "the trashed copy under a new hashed name instead of overwriting). Not on the undo "
+        "stack.",
     # --- tuning (rev 24) ---
     "updateDeckPreset":
         "Every other preset, every deck's preset assignment and its own limits, and the "
@@ -1012,7 +1125,7 @@ PLUS_ERROR_CODE_DOCS = {
 # The one boundary rule a client cannot infer from a single response (SPEC 25,
 # revision 13): the '[code] ' prefix is NOT universal across this server.
 PLUS_ERROR_PREFIX_NOTE = (
-    "Prefixing boundary: errors from the 51 Agent Connect actions AND the dispatcher's unknown-action "
+    "Prefixing boundary: errors from the 60 Agent Connect actions AND the dispatcher's unknown-action "
     "error carry a '[code] ' prefix and populate the response's errorCode/retryable fields. "
     "EVERY OTHER error is passed through verbatim and UNPREFIXED, with errorCode: null and "
     "retryable: null — that is the ~90 UPSTREAM AnkiConnect actions, the dispatcher's api-key "
@@ -1317,6 +1430,22 @@ PLUS_RECIPES = [
                         "local-only edits to AnkiHub-managed notes: the reopened profile runs "
                         "every add-on's startup work again, AnkiHub's own sync included."),
         'example': {'action': 'restartAnki', 'params': {}},
+    },
+    # --- doctor (rev 24) ---
+    {
+        'name': 'collection checkup',
+        'description': ("A mechanic's pass over a whole collection (SPEC 37): collectionOverview "
+                        "for the shape (sizes, decks, note types, presets), then "
+                        "collectionDoctor for findings, worst first. Each finding names its "
+                        "fix: an action plus params (in dry-run form where the action has one: "
+                        "run it, read the preview, repeat with dryRun=false) or a manualHint for "
+                        "a GUI-only step. Fix errors first (databaseIntegrity -> checkDatabase, "
+                        "which backs up first; missingMedia -> checkMedia dryRun), then warnings, "
+                        "then housekeeping (unusedMedia -> trashUnusedMedia, recoverable with "
+                        "restoreTrashedMedia; unusedTags -> clearUnusedTags). Re-run "
+                        "collectionDoctor at the end: fixed findings disappear, healthy=true "
+                        "means no errors or warnings remain."),
+        'example': {'action': 'collectionDoctor', 'params': {'sampleLimit': 10}},
     },
     # --- tuning (rev 24) ---
     {
@@ -3432,6 +3561,9 @@ def _media_refs_in_field(media_regexps, text):
     backend extract_latex where needed (orphan scan only, SPEC 20).
     """
     files = []
+    if '<' not in text and '[' not in text:
+        # every media regexp needs one of the two (fast path, same result)
+        return files
     for reg in media_regexps:
         for match in re.finditer(reg, text):
             fname = match.group('fname')
@@ -3463,31 +3595,12 @@ def _cloze_numbers(col, field_values):
         anki.notes_pb2.Note(fields=list(field_values))))
 
 
-def check_deck_integrity(col, deck_name, include_orphan_media=False,
-                         orphan_media_limit=ORPHAN_MEDIA_DEFAULT_LIMIT):
-    if not isinstance(deck_name, str) or not deck_name:
-        raise PlusError('invalid_param', 'invalid parameter: deckName: string required')
-    if not isinstance(include_orphan_media, bool):
-        raise PlusError('invalid_param', 'invalid parameter: includeOrphanMedia: boolean required')
-    if isinstance(orphan_media_limit, bool) or not isinstance(orphan_media_limit, int) \
-            or orphan_media_limit < 0:
-        raise PlusError('invalid_param', 'invalid parameter: orphanMediaLimit: int >= 0 required')
-    did = col.decks.id_for_name(deck_name)
-    if did is None:
-        raise PlusError('deck_not_found', 'deck was not found: {}'.format(deck_name))
-
-    # scope: notes with ANY card homed in the deck or its subdecks (odid =
-    # home deck for cards currently in a filtered deck — same semantics as
-    # queryRevlog's deck filter). Read-only note/card location selects.
-    dids = sorted(set(col.decks.deck_and_child_ids(did)))
-    nids = col.db.list(
-        'select distinct nid from cards where (case when odid != 0 then odid '
-        'else did end) in ({}) order by nid'.format(','.join('?' * len(dids))),
-        *dids)
-
-    mediaFiles = _media_dir_files(col)
+def _integrity_scan(col, nids, mediaFiles):
+    """The four note-level audits of SPEC 20 over the given note ids:
+    (missingMedia, unbalancedCloze, clozeCardMismatch, clozeNotesWithoutCloze).
+    Shared by checkDeckIntegrity (deck scope) and the SPEC 37 collection
+    doctor (any scope). Read-only note/card selects."""
     modelCache = {}  # mid -> (fieldNames, isCloze) ; None for a missing model
-
     missingMedia = []
     unbalancedCloze = []
     clozeNotes = []  # (nid, expectedOrds)
@@ -3559,6 +3672,69 @@ def check_deck_integrity(col, deck_name, include_orphan_media=False,
                 clozeCardMismatch.append({'noteId': nid,
                                           'expectedOrds': expectedOrds,
                                           'actualOrds': actualOrds})
+    return missingMedia, unbalancedCloze, clozeCardMismatch, clozeNotesWithoutCloze
+
+
+def _unused_media_names(col, mediaFiles):
+    """Sorted media-folder names no note field and no notetype template/CSS
+    references (SPEC 20's orphan rule, shared with SPEC 37). COLLECTION-WIDE
+    by nature. Leading-underscore files (static-use convention) and dotfiles
+    are never reported."""
+    referenced = set()
+    svgByMid = {}
+    for mid, flds in col.db.all('select mid, flds from notes'):
+        svg = svgByMid.get(mid)
+        if svg is None:
+            model = col.models.get(mid)
+            svg = svgByMid[mid] = bool(model.get('latexsvg', False)) if model else False
+        for value in flds.split('\x1f'):
+            if any(marker in value for marker in _LATEX_MARKERS):
+                # pure backend text transform (verified: writes nothing):
+                # maps latex tags to their generated image filenames so a
+                # rendered latex png is never reported as an orphan — the
+                # exact transform files_in_str applies, minus its
+                # image-generation side effect
+                value = col._backend.extract_latex(
+                    text=value, svg=svg, expand_clozes=True).text
+            for fname in _media_refs_in_field(col.media.regexps, value):
+                referenced.add(_nfc(fname))
+    for model in col.models.all():
+        # template/CSS-referenced static media, via anki's own extractor
+        for fname in col.media.extract_static_media_files(model['id']):
+            referenced.add(_nfc(fname))
+    # leading-underscore files are static-use by Anki convention (never
+    # reported unused by Anki's own media check); dotfiles are junk like
+    # .DS_Store, not media
+    return sorted(
+        fname for fname in mediaFiles - referenced
+        if not fname.startswith('_') and not fname.startswith('.'))
+
+
+def check_deck_integrity(col, deck_name, include_orphan_media=False,
+                         orphan_media_limit=ORPHAN_MEDIA_DEFAULT_LIMIT):
+    if not isinstance(deck_name, str) or not deck_name:
+        raise PlusError('invalid_param', 'invalid parameter: deckName: string required')
+    if not isinstance(include_orphan_media, bool):
+        raise PlusError('invalid_param', 'invalid parameter: includeOrphanMedia: boolean required')
+    if isinstance(orphan_media_limit, bool) or not isinstance(orphan_media_limit, int) \
+            or orphan_media_limit < 0:
+        raise PlusError('invalid_param', 'invalid parameter: orphanMediaLimit: int >= 0 required')
+    did = col.decks.id_for_name(deck_name)
+    if did is None:
+        raise PlusError('deck_not_found', 'deck was not found: {}'.format(deck_name))
+
+    # scope: notes with ANY card homed in the deck or its subdecks (odid =
+    # home deck for cards currently in a filtered deck — same semantics as
+    # queryRevlog's deck filter). Read-only note/card location selects.
+    dids = sorted(set(col.decks.deck_and_child_ids(did)))
+    nids = col.db.list(
+        'select distinct nid from cards where (case when odid != 0 then odid '
+        'else did end) in ({}) order by nid'.format(','.join('?' * len(dids))),
+        *dids)
+
+    mediaFiles = _media_dir_files(col)
+    missingMedia, unbalancedCloze, clozeCardMismatch, clozeNotesWithoutCloze = \
+        _integrity_scan(col, nids, mediaFiles)
 
     orphanMedia = None
     orphanMediaCount = None
@@ -3567,31 +3743,7 @@ def check_deck_integrity(col, deck_name, include_orphan_media=False,
         # COLLECTION-WIDE by nature: a file unreferenced by this deck may be
         # used by any other note or notetype template, so orphan status can
         # only be decided against every reference in the collection.
-        referenced = set()
-        for mid, flds in col.db.all('select mid, flds from notes'):
-            model = col.models.get(mid)
-            svg = bool(model.get('latexsvg', False)) if model else False
-            for value in flds.split('\x1f'):
-                if any(marker in value for marker in _LATEX_MARKERS):
-                    # pure backend text transform (verified: writes nothing):
-                    # maps latex tags to their generated image filenames so a
-                    # rendered latex png is never reported as an orphan — the
-                    # exact transform files_in_str applies, minus its
-                    # image-generation side effect
-                    value = col._backend.extract_latex(
-                        text=value, svg=svg, expand_clozes=True).text
-                for fname in _media_refs_in_field(col.media.regexps, value):
-                    referenced.add(_nfc(fname))
-        for model in col.models.all():
-            # template/CSS-referenced static media, via anki's own extractor
-            for fname in col.media.extract_static_media_files(model['id']):
-                referenced.add(_nfc(fname))
-        # leading-underscore files are static-use by Anki convention (never
-        # reported unused by Anki's own media check); dotfiles are junk like
-        # .DS_Store, not media
-        orphanMedia = sorted(
-            fname for fname in mediaFiles - referenced
-            if not fname.startswith('_') and not fname.startswith('.'))
+        orphanMedia = _unused_media_names(col, mediaFiles)
         # revision 12 (round-3 field feedback): the uncapped array measured
         # 1,659,713 B / 37,243 entries on a real collection and, sitting beside
         # four DECK-scoped arrays, read as "this deck has 37,243 orphans". The

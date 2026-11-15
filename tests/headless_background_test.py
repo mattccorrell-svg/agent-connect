@@ -159,7 +159,10 @@ def test2_allowlist_names_are_real_reads():
     assert not missing, "not api actions: %r" % sorted(missing)
     plus_ones = pkg.BACKGROUND_ACTIONS & set(pcore.PLUS_ACTIONS)
     assert plus_ones == {"notesSlim", "checkDeckIntegrity",
-                         "filteredDeckReport", "mediaExists"}, plus_ones
+                         "filteredDeckReport", "mediaExists",
+                         # doctor (rev 24, SPEC 37)
+                         "collectionOverview", "collectionDoctor",
+                         "leechReport", "workloadForecast"}, plus_ones
     for excluded in ("cardsInfo", "deckNamesAndIds", "multi", "syncStatus",
                      "firstAidStatus", "firstAidFind", "plusInfo"):
         assert excluded not in pkg.BACKGROUND_ACTIONS, excluded
