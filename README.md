@@ -95,7 +95,7 @@ curl localhost:8766 -d '{"action":"plusInfo","version":6,"params":{"detail":"bri
 
 ### Add-on test bench (SPEC §36)
 
-Build, install, run, **see** and debug Anki add-ons in a throwaway **sandbox Anki** (`tools/anki_sandbox.py`: its own base folder, port and single-instance key, offline and offscreen by default, never your profile; the `skills/anki-addon-testbench` skill is the loop). Actions marked **[devTools]** refuse with `[dev_tools_disabled]` until config key `devTools` (ships `false`) is turned on.
+Build, install, run, **see** and debug Anki add-ons in a throwaway **sandbox Anki** (`tools/anki_sandbox.py`: its own base folder, port and single-instance key, offline and offscreen by default, never your profile; run several at once, each gets its own free port; the `skills/anki-addon-testbench` skill is the loop). Both helper scripts, `tools/anki_sandbox.py` (macOS for now) and `tools/ac.py`, also ship inside the add-on download, in the add-on folder's `tools/`; brief `plusInfo` reports that path as `tools.dir`. Actions marked **[devTools]** refuse with `[dev_tools_disabled]` until config key `devTools` (ships `false`) is turned on.
 
 | Action | Summary |
 |---|---|

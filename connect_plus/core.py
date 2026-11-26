@@ -44,7 +44,7 @@ from anki.errors import (FilteredDeckError, Interrupted, InvalidInput,
                          NetworkError, NotFoundError, SearchError, SyncError,
                          SyncErrorKind)
 
-PLUS_VERSION = "1.8.0"
+PLUS_VERSION = "1.8.1"
 # The SPEC revision this code implements, kept in lockstep with SPEC.md's
 # "Version: <PLUS_VERSION> (spec revision <PLUS_SPEC_REVISION>" header (test-
 # locked). Revision 15 is the first revision that changed what two actions DO
@@ -84,7 +84,7 @@ PLUS_VERSION = "1.8.0"
 # modes -- 28 new actions, additive; checkDatabase-style full-sync opt-ins
 # and the unused-media safety net tighten new actions only: minor moves
 # (1.7.0 -> 1.8.0).
-PLUS_SPEC_REVISION = 24
+PLUS_SPEC_REVISION = 25
 PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                 "addImageOcclusionNote", "getImageOcclusionNote",
                 "updateImageOcclusionNote", "queryRevlog", "createBackup",
@@ -712,7 +712,7 @@ PLUS_ACTION_RETURNS = {
         "the shipped default. instance: {pid: int (this Anki process), loadedMs: int (epoch "
         "ms when Agent Connect loaded, about when Anki started)} — a different pid means Anki "
         "restarted (SPEC 35). recipes: [{name, description, example}], docs: {plus, upstream, "
-        "upstreamSource}} With detail='brief': {name, version, specRevision, apiVersion, detail: 'brief', actions: {action: one-line summary}, recipes: [name], effectiveConfig, instance, next: str}. With actions=[...]: {name, version, specRevision, apiVersion, actionDocs for just those, upstreamActions?: {action: {params, docs}}, errorCodes: {code: {retryable}}, errorPrefixNote, recipes: [only those naming them]}.",
+        "upstreamSource}} With detail='brief': {name, version, specRevision, apiVersion, detail: 'brief', actions: {action: one-line summary}, recipes: [name], effectiveConfig, instance, tools? ({dir, 'ac.py': what it is, 'anki_sandbox.py': what it is}; only when the helper scripts that ship in the download are present), next: str}. With actions=[...]: {name, version, specRevision, apiVersion, actionDocs for just those, upstreamActions?: {action: {params, docs}}, errorCodes: {code: {retryable}}, errorPrefixNote, recipes: [only those naming them]}.",
     # --- doctor (rev 24) ---
     "collectionOverview":
         "{ankiVersion, scheduler: 'v3', fsrs: bool, today: 'YYYY-MM-DD', collectionBytes, media: "

@@ -20,7 +20,7 @@ The loop: **edit the add-on source → `reload` the sandbox → look (screenshot
 
 ```
 export AGENT_CONNECT_SANDBOX_HOME=<a scratch folder>     # default ~/.cache/agent-connect/sandboxes
-T=tools/anki_sandbox.py
+T=tools/anki_sandbox.py        # in a repo checkout; with only the AnkiWeb install, use <tools.dir from plusInfo brief>/anki_sandbox.py
 python3 $T create --addon ~/src/my_addon --sample          # prints a fresh name (sb-xxxxxx) and a free port: N=<that name>
 python3 $T create pkg --package dist/agent_connect.ankiaddon   # clean-install test of a package
 python3 $T start $N           # offscreen + offline; waits for the deck list, reports startup blockers

@@ -259,6 +259,13 @@ RESTART_NO_WINDOW_MESSAGE = ("Anki's main window is not up yet, so there is noth
                              "restart - retry in a moment")
 # plusInfo 'instance': when this add-on loaded, about when Anki started
 _LOADED_MS = int(time.time() * 1000)
+# helper scripts that ship inside the add-on download (SPEC 39, revision 25)
+TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tools')
+TOOLS_HELP = {
+    'ac.py': 'compact command line for this API; any python3 (python3 ac.py help)',
+    'anki_sandbox.py': 'throwaway offline test Ankis for building add-ons, several at '
+                       'once; macOS for now (python3 anki_sandbox.py -h)',
+}
 
 
 def _restart_relaunch_target(executable):
@@ -1650,6 +1657,8 @@ class PlusMixin:
         info['recipes'] = [recipe['name'] for recipe in core.PLUS_RECIPES]
         info['effectiveConfig'] = self.plusInfo()['effectiveConfig']
         info['instance'] = {'pid': os.getpid(), 'loadedMs': _LOADED_MS}
+        if os.path.isdir(TOOLS_DIR):  # the helper scripts ship in the download (rev 25)
+            info['tools'] = dict(TOOLS_HELP, dir=TOOLS_DIR)
         info['next'] = core.PLUS_INFO_BRIEF_NEXT
         return info
 

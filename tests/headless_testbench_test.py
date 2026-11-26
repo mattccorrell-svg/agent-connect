@@ -656,6 +656,61 @@ def test10_parallel_sandboxes():
     assert str(ports[2]) not in on_disk, on_disk   # destroy really removed it from the file
 
 
+def test11_helpers_ship_in_the_download():
+    """The .ankiaddon carries tools/ac.py + tools/anki_sandbox.py, and the
+    sandbox tool works when run from an installed add-on (AnkiWeb folder name)."""
+    import subprocess
+    src = os.path.join(REPO, "connect_plus")
+    pkg = os.path.join(SCRATCH, "ac-181.ankiaddon")
+    names = sbx.build_package(src, pkg, sbx.agent_connect_extras(src))
+    for need in ("LICENSE", "tools/ac.py", "tools/anki_sandbox.py", "__init__.py", "manifest.json"):
+        assert need in names, (need, names)
+    assert not any(n.startswith("user_files") or n == "meta.json" or "__pycache__" in n
+                   for n in names), names
+    assert sbx.agent_connect_extras(os.path.join(SCRATCH, "src", "my_addon")) == ()
+    # install it the way AnkiWeb does: a numeric folder with the user's own files
+    inst = os.path.join(SCRATCH, "inst", "addons21", "333760925")
+    with zipfile.ZipFile(pkg) as zf:
+        zf.extractall(inst)
+    os.makedirs(os.path.join(inst, "user_files"))
+    with open(os.path.join(inst, "user_files", "agent-log.jsonl"), "w") as fh:
+        fh.write("private")
+    with open(os.path.join(inst, "meta.json"), "w") as fh:
+        json.dump({"config": {"apiKey": "secret"}}, fh)
+    tool = os.path.join(inst, "tools", "anki_sandbox.py")
+    env = dict(os.environ, AGENT_CONNECT_SANDBOX_HOME=os.path.join(SCRATCH, "insthome"),
+               AGENT_CONNECT_PORTS_DIR=os.path.join(SCRATCH, "instports"))
+
+    def tool_run(*args, **extra_env):
+        return subprocess.run([sys.executable, "-I", tool] + list(args),
+                              env=dict(env, **extra_env), capture_output=True, text=True,
+                              timeout=60)
+
+    made = tool_run("create")
+    assert made.returncode == 0, made.stderr
+    out = json.loads(made.stdout)
+    assert out["agentConnect"] == "333760925 (dir)", out
+    copied = os.path.join(env["AGENT_CONNECT_SANDBOX_HOME"], out["created"], "base",
+                          "addons21", "333760925")
+    assert os.path.isfile(os.path.join(copied, "core.py"))
+    assert os.path.isfile(os.path.join(copied, "tools", "ac.py"))
+    assert not os.path.exists(os.path.join(copied, "user_files", "agent-log.jsonl"))
+    meta = json.load(open(os.path.join(copied, "meta.json")))
+    assert meta["config"] == {"webBindPort": out["port"], "devTools": True,
+                              "webBindAddress": "127.0.0.1"}, meta   # not the user's apiKey
+    # a second Agent Connect can't sneak in under its AnkiWeb folder name
+    clash = tool_run("create", "two", "--addon", inst)
+    assert clash.returncode == 2 and "installed automatically" in clash.stderr, clash.stderr
+    # package never writes into the installed add-on's folder
+    built = tool_run("package")
+    assert built.returncode == 0, built.stderr
+    assert not os.path.realpath(json.loads(built.stdout)["package"]).startswith(
+        os.path.realpath(inst)), built.stdout
+    # off macOS (no Anki.app) start says so plainly
+    nomac = tool_run("start", out["created"], AGENT_CONNECT_ANKI_APP=os.path.join(SCRATCH, "none"))
+    assert nomac.returncode == 2 and "macOS for now" in nomac.stderr, nomac.stderr
+
+
 def raises_sb(fn, *args):
     try:
         fn(*args)
@@ -702,6 +757,7 @@ run("7  Qt helpers offscreen: grab+overlays, windows, menus", test7_qt_helpers)
 run("8  sandbox tool: refusals, launch.py/env, copy, package", test8_sandbox_tool)
 run("9  web.py keeps clients accepted in a nested loop", test9_advance_clients_reentrancy)
 run("10 parallel sandboxes: distinct free ports, names, registry", test10_parallel_sandboxes)
+run("11 helper scripts ship in the download; tool runs from an installed add-on", test11_helpers_ship_in_the_download)
 
 shutil.rmtree(SCRATCH, ignore_errors=True)
 print("\n===== SUMMARY =====")

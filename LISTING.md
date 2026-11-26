@@ -26,7 +26,7 @@ It's a fork of AnkiConnect, so anything that already talks to AnkiConnect works 
 2. **Give your collection a checkup.** One call looks for broken clozes, missing or unused media, duplicates, leeches, risky deck settings, and overdue backlogs. Every problem comes with the action that fixes it.
 3. **Make repairs the careful way.** Anki's own Check Database (after a fresh backup) and Check Media, plus a media trash you can restore from.
 4. **Tune your reviews.** Run Anki's FSRS optimizer, or ask "what if my retention were 0.85?" and see the daily workload before anything changes. Deck options and note type changes are previewed first.
-5. **Test the add-ons it writes.** Install an add-on into a throwaway, offline copy of Anki, screenshot what it draws, and read its errors. Your real profile is never touched.
+5. **Test the add-ons it writes.** Install an add-on into a throwaway, offline copy of Anki (several at once, so you can build more than one add-on at a time), screenshot what it draws, and read its errors. Your real profile is never touched. Mac only for now.
 6. **Stay cheap to run.** A short catalog of every action costs about 2.5k tokens instead of 28k, so your AI spends its budget on your cards, not the manual.
 
 ![Preview, apply, undo: nothing changes until you see it](https://raw.githubusercontent.com/mattccorrell-svg/anki-addons/main/screenshots/agent-connect-safety.png)
@@ -45,7 +45,7 @@ Install, restart Anki, and point your AI or script at `http://localhost:8766`. I
 
     {"action": "plusInfo", "version": 6, "params": {"detail": "brief"}}
 
-That returns a one-line summary of every action. Agent Connect works on its own. If you also keep stock AnkiConnect (say, for Yomitan), the two sit side by side on ports 8765 and 8766.
+That returns a one-line summary of every action, plus where the two helper scripts that come in the download live: `ac.py`, a compact command line, and `anki_sandbox.py`, which runs the throwaway test copies of Anki. Agent Connect works on its own. If you also keep stock AnkiConnect (say, for Yomitan), the two sit side by side on ports 8765 and 8766.
 
 **Security**
 

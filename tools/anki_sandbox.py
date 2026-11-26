@@ -54,7 +54,20 @@ ANKI_PYTHON = os.path.join(ANKI_APP, 'Contents/Frameworks/Python.framework/Versi
 APP_PACKAGES = os.path.join(ANKI_APP, 'Contents/Resources/app_packages')
 REAL_ANKI_BASE = os.path.expanduser('~/Library/Application Support/Anki2')
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AGENT_CONNECT_SRC = os.path.join(REPO, 'connect_plus')
+
+
+def _installed_layout(folder):
+    """True when this script runs from tools/ inside an installed Agent Connect
+    (the AnkiWeb download ships it there), not from the repo."""
+    core = os.path.join(folder, 'core.py')
+    return (os.path.isfile(os.path.join(folder, '__init__.py')) and os.path.isfile(core)
+            and 'PLUS_VERSION' in open(core, encoding='utf-8', errors='replace').read())
+
+
+INSTALLED = _installed_layout(REPO)
+# the Agent Connect copied into each sandbox: the add-on this script ships in,
+# or the repo's connect_plus
+AGENT_CONNECT_SRC = REPO if INSTALLED else os.path.join(REPO, 'connect_plus')
 AGENT_CONNECT_PACKAGE = 'agent_connect'
 SELF_FOLDERS = ('connect_plus', 'agent_connect')
 FORBIDDEN_PORTS = (8765, 8766)          # stock AnkiConnect / your real Agent Connect
@@ -277,7 +290,7 @@ def copy_addon(src, addons_dir, allow_self=False):
     folder = os.path.basename(src)
     if folder in FORBIDDEN_FOLDERS:
         raise SandboxError('refusing to copy add-on {} (AnkiHub) into a sandbox'.format(folder))
-    if folder in SELF_FOLDERS and not allow_self:
+    if (folder in SELF_FOLDERS or _installed_layout(src)) and not allow_self:
         raise SandboxError('Agent Connect is installed automatically; do not pass it with --addon')
     dest = os.path.join(addons_dir, folder)
     clear_addon_folder(dest)
@@ -364,9 +377,11 @@ def configure_agent_connect(addons_dir, folder, port):
     write_meta(dest, meta)
 
 
-def build_package(src, out):
+def build_package(src, out, extra=()):
     """Zip an add-on folder's files at the archive root, as AnkiWeb expects:
-    no meta.json, no __pycache__/user_files, no dotfiles."""
+    no meta.json, no __pycache__/user_files, no dotfiles. extra = (path,
+    archive name) pairs added after the folder (Agent Connect's LICENSE and
+    helper scripts)."""
     src = os.path.realpath(src)
     if not os.path.isfile(os.path.join(src, 'manifest.json')):
         raise SandboxError('{} has no manifest.json'.format(src))
@@ -382,7 +397,24 @@ def build_package(src, out):
                 arc = os.path.relpath(full, src)
                 zf.write(full, arc)
                 names.append(arc)
+        for full, arc in extra:
+            if arc not in names:
+                zf.write(full, arc)
+                names.append(arc)
     return names
+
+
+HELPER_SCRIPTS = ('ac.py', 'anki_sandbox.py')
+
+
+def agent_connect_extras(src):
+    """What the Agent Connect download carries beyond connect_plus/: the
+    license and the two helper scripts under tools/ (SPEC 39, revision 25)."""
+    if os.path.realpath(src) != os.path.realpath(os.path.join(REPO, 'connect_plus')):
+        return ()
+    tools = os.path.join(REPO, 'tools')
+    return ((os.path.join(REPO, 'LICENSE'), 'LICENSE'),) + tuple(
+        (os.path.join(tools, name), 'tools/' + name) for name in HELPER_SCRIPTS)
 
 
 # --- launching ---------------------------------------------------------------
@@ -565,6 +597,10 @@ def cmd_start(args, sb=None):
     log = open(sb.log_path, 'a', encoding='utf-8')
     log.write('\n=== start {} ===\n'.format(time.strftime('%Y-%m-%d %H:%M:%S')))
     log.flush()
+    if not os.path.isfile(ANKI_PYTHON):
+        raise SandboxError("Anki's own Python is not at {}. This tool supports macOS for now; "
+                           "if Anki.app is somewhere else, set AGENT_CONNECT_ANKI_APP to "
+                           "it".format(ANKI_PYTHON))
     proc = subprocess.Popen([ANKI_PYTHON, '-I', sb.launch_path], cwd=sb.dir,
                             env=launch_env(args.visible, args.online),
                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -741,9 +777,12 @@ def cmd_package(args):
         if os.path.isfile(core):
             match = re.search(r'^PLUS_VERSION = "([^"]+)"', open(core, encoding='utf-8').read(), re.M)
             version = match.group(1) if match else version
-        os.makedirs(os.path.join(REPO, 'dist'), exist_ok=True)
-        out = os.path.join(REPO, 'dist', 'agent-connect-{}.ankiaddon'.format(version))
-    names = build_package(src, out)
+        # never write into an installed add-on's folder
+        dist = (os.path.join(os.path.dirname(sandbox_home()), 'dist') if INSTALLED
+                else os.path.join(REPO, 'dist'))
+        os.makedirs(dist, exist_ok=True)
+        out = os.path.join(dist, 'agent-connect-{}.ankiaddon'.format(version))
+    names = build_package(src, out, agent_connect_extras(src))
     return {'package': out, 'files': names, 'count': len(names)}
 
 

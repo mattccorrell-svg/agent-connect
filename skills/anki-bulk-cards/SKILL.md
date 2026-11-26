@@ -13,7 +13,7 @@ POST http://localhost:8766   {"action": "...", "version": 6, "params": {...}}
 
 **Start with `plusInfo {"detail": "brief"}`** (~2k tokens: one line per action, recipe names, resolved config). Then, before calling an action, get its params, return shape, and side effects with `plusInfo {"actions": ["name", ...]}` (upstream names work too). Do not guess shapes. Plain `plusInfo` returns everything at once, but it is 20k+ tokens that then ride along in every later turn: avoid it.
 
-**Use the `tools/ac.py` command line instead of hand-written curl** (stdlib, any python3; in Matt's checkout it's `~/Downloads/anki-connect-plus/tools/ac.py`): `ac.py notesSlim query='deck:X' fields='["Text"]' --table notes --keys noteId,fields`. Values parse as JSON, output is compact JSON (or tab-separated rows with `--table`, keys printed once), and a failure is one line: `ERROR [code] message`. `ac.py help` = brief catalog, `ac.py help bulkAddNotes` = that action's docs. `--port` reaches a sandbox Anki.
+**Use the `tools/ac.py` command line instead of hand-written curl** (stdlib, any python3; it ships in the add-on download too, at `tools.dir` from `plusInfo` brief; in Matt's checkout it's `~/Downloads/anki-connect-plus/tools/ac.py`): `ac.py notesSlim query='deck:X' fields='["Text"]' --table notes --keys noteId,fields`. Values parse as JSON, output is compact JSON (or tab-separated rows with `--table`, keys printed once), and a failure is one line: `ERROR [code] message`. `ac.py help` = brief catalog, `ac.py help bulkAddNotes` = that action's docs. `--port` reaches a sandbox Anki.
 
 ## The non-negotiable ritual for any write
 

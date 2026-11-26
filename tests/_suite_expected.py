@@ -5,5 +5,5 @@ README / SPEC / SKILL against THESE numbers, so a drifted registry or a
 forgotten doc still fails loudly, but a new revision edits one file.
 """
 ACTIONS = 70
-VERSION = "1.8.0"
-SPEC_REVISION = 24
+VERSION = "1.8.1"
+SPEC_REVISION = 25

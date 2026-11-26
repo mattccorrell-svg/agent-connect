@@ -72,6 +72,18 @@ def test2_brief_mode():
     assert brief["instance"]["pid"] == os.getpid()
     assert brief["recipes"] == [r["name"] for r in core.PLUS_RECIPES]
     assert "actionDocs" not in brief and "plusInfo" in brief["next"]
+    # tools: only when the download's helper scripts sit next to the add-on
+    assert "tools" not in brief, brief.get("tools")   # repo checkout: none
+    import tempfile
+    fake = tempfile.mkdtemp(prefix="ancp_tools_")
+    saved = plus.TOOLS_DIR
+    plus.TOOLS_DIR = fake
+    try:
+        tools = m.plusInfo(detail="brief")["tools"]
+        assert tools["dir"] == fake and set(tools) == {"dir", "ac.py", "anki_sandbox.py"}
+    finally:
+        plus.TOOLS_DIR = saved
+        os.rmdir(fake)
     # the point of the mode: a small fraction of the full payload
     assert tokens(brief) < 3500, tokens(brief)
     assert tokens(brief) * 5 < tokens(full), (tokens(brief), tokens(full))
