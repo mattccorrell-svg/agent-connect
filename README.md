@@ -4,7 +4,7 @@ A personal fork of AnkiConnect adding bulk note and scheduler actions, image-occ
 
 ## Credit and license
 
-Derived from **AnkiConnect** by **Alex Yatskov (FooSoft Productions)** — <https://foosoft.net/projects/anki-connect/> (source: <https://git.sr.ht/~foosoft/anki-connect>), licensed under the **GNU GPLv3**. This fork remains GPLv3 — see [LICENSE](LICENSE).
+Derived from **AnkiConnect** by **Alex Yatskov (FooSoft Productions)** — <https://ankiweb.net/shared/info/2055492159> (source and docs: <https://git.sr.ht/~foosoft/anki-connect>), licensed under the **GNU GPLv3**. This fork remains GPLv3 — see [LICENSE](LICENSE).
 
 ## Install (manual)
 

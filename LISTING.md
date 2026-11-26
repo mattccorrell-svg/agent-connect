@@ -54,12 +54,12 @@ Like AnkiConnect, it listens only on your own computer and has no password by de
 **Good to know**
 
 - Requires Anki 25.09 or newer (tested on 26.9.4). Built and tested on macOS; Windows and Linux reports are welcome on GitHub.
-- The three AnkiHub actions are experimental and depend on the AnkiHub add-on. Optional-tag suggestions are staged for you to submit yourself; nothing is posted for you.
+- The four AnkiHub actions are experimental and depend on the AnkiHub add-on. Optional-tag suggestions are staged for you to submit yourself; nothing is posted for you.
 - One deliberate difference from stock Anki: rescheduling a suspended card keeps it suspended, and says so. Turn this off with `preserveSuspendedOnReschedule: false`.
 
 **Credit and license**
 
-A fork of [AnkiConnect](https://foosoft.net/projects/anki-connect/) by Alex Yatskov (FooSoft Productions), whose work makes this possible. Not affiliated with or endorsed by him. GPLv3, like the original. Full source, specification, and 33 test suites: [github.com/mattccorrell-svg/agent-connect](https://github.com/mattccorrell-svg/agent-connect)
+A fork of [AnkiConnect](https://ankiweb.net/shared/info/2055492159) by Alex Yatskov (FooSoft Productions), whose work makes this possible. Not affiliated with or endorsed by him. GPLv3, like the original. Full source, specification, and 33 test suites: [github.com/mattccorrell-svg/agent-connect](https://github.com/mattccorrell-svg/agent-connect)
 
 Made by Matthew Correll, a medical student who also made [Year in Cards](https://ankiweb.net/shared/info/1715143676), [Swole Mate](https://ankiweb.net/shared/info/1875761360), [Manna](https://ankiweb.net/shared/info/1138259160), [Study Lounge](https://ankiweb.net/shared/info/469771230), and [UBridge](https://ankiweb.net/shared/info/6988853).
 

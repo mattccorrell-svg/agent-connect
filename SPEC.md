@@ -71,7 +71,7 @@ Rules:
   PLUS_ACTIONS = ["bulkAddNotes", "bulkUpdateNoteFields", "bulkAddTags",
                   "addImageOcclusionNote", "getImageOcclusionNote",
                   "updateImageOcclusionNote", "queryRevlog", "createBackup", "plusInfo"]
-  DOCS_UPSTREAM = "https://foosoft.net/projects/anki-connect/"
+  DOCS_UPSTREAM = "https://git.sr.ht/~foosoft/anki-connect"
   DOCS_UPSTREAM_SOURCE = "https://git.sr.ht/~foosoft/anki-connect"
   DOCS_PLUS = "https://github.com/mattccorrell-svg/anki-connect-plus#readme"  # placeholder; README.md in repo root is authoritative
   ```
@@ -470,7 +470,7 @@ plus one `SELECT COUNT(*)` per chunk pair under the same WHERE (revision 7), via
   "instance": {"pid": 51234, "loadedMs": 1793570400000},
   "docs": {
     "plus": "<DOCS_PLUS>",
-    "upstream": "https://foosoft.net/projects/anki-connect/",
+    "upstream": "https://git.sr.ht/~foosoft/anki-connect",
     "upstreamSource": "https://git.sr.ht/~foosoft/anki-connect"
   }
 }
@@ -596,7 +596,7 @@ Coexistence facts to verify post-install: both add-ons bind their own sockets (8
 Must contain, in order:
 
 1. **Name + one-liner**: Agent Connect — a personal fork of AnkiConnect adding bulk, image-occlusion, revlog, and backup actions on port **8766**.
-2. **Credit + license**: derived from AnkiConnect by **Alex Yatskov (FooSoft Productions)** — https://foosoft.net/projects/anki-connect/ , source https://git.sr.ht/~foosoft/anki-connect — licensed **GPLv3**; this fork remains GPLv3 (see LICENSE).
+2. **Credit + license**: derived from AnkiConnect by **Alex Yatskov (FooSoft Productions)** — https://ankiweb.net/shared/info/2055492159 , source and docs https://git.sr.ht/~foosoft/anki-connect — licensed **GPLv3**; this fork remains GPLv3 (see LICENSE).
 3. **Install**: copy or symlink the `connect_plus` folder into Anki's add-on directory as exactly `connect_plus`:
    `ln -s <repo>/connect_plus "~/Library/Application Support/Anki2/addons21/connect_plus"` (macOS path; folder name is load-bearing, §6.4). Restart Anki. (The symlink itself is an addons21 *addition*, not a modification of existing Anki data; creating it is a user action — never automated by tooling per the hard rules.)
 4. **Coexistence note**: runs alongside stock AnkiConnect (2055492159) in the same Anki — stock on 8765, Plus on 8766; all upstream actions are also served on 8766; configs are independent; env overrides are `ANKICONNECT_PLUS_BIND_ADDRESS` / `ANKICONNECT_PLUS_CORS_ORIGIN`; banner string on 8766 reads "Agent Connect v.6".

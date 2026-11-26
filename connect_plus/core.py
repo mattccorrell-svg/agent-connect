@@ -17,7 +17,7 @@
 """Business logic for the Agent Connect actions.
 
 Part of Agent Connect, a fork of AnkiConnect by Alex Yatskov (FooSoft
-Productions) — https://foosoft.net/projects/anki-connect/
+Productions) — https://git.sr.ht/~foosoft/anki-connect
 
 Every public function is a pure function over anki.collection.Collection;
 this module never imports aqt so it stays headless-testable.
@@ -1045,7 +1045,7 @@ PLUS_ACTION_PRESERVES = {
         "mark — the next sync is a full sync unless the change is undone first.",
 }
 
-DOCS_UPSTREAM = "https://foosoft.net/projects/anki-connect/"
+DOCS_UPSTREAM = "https://git.sr.ht/~foosoft/anki-connect"
 DOCS_UPSTREAM_SOURCE = "https://git.sr.ht/~foosoft/anki-connect"
 DOCS_PLUS = "https://github.com/mattccorrell-svg/anki-connect-plus#readme"
 

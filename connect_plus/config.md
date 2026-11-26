@@ -1,6 +1,6 @@
 # Agent Connect
 
-A personal fork of [AnkiConnect](https://foosoft.net/projects/anki-connect/) by Alex Yatskov / FooSoft Productions. Default port is **8766**, so it can run alongside stock AnkiConnect (which uses 8765) in the same Anki install. See the repo README for documentation of the Agent Connect actions.
+A personal fork of [AnkiConnect](https://ankiweb.net/shared/info/2055492159) by Alex Yatskov / FooSoft Productions. Default port is **8766**, so it can run alongside stock AnkiConnect (which uses 8765) in the same Anki install. See the repo README for documentation of the Agent Connect actions.
 
 ### Configuration keys
 
@@ -41,4 +41,4 @@ A value that is not a JSON boolean is ignored and the documented default above a
 
 (These are intentionally different from stock AnkiConnect's `ANKICONNECT_BIND_ADDRESS` / `ANKICONNECT_CORS_ORIGIN` so the two add-ons never share a bind address.)
 
-For the upstream actions and general usage, see the [AnkiConnect documentation](https://foosoft.net/projects/anki-connect/).
+For the upstream actions and general usage, see the [AnkiConnect documentation](https://git.sr.ht/~foosoft/anki-connect).
