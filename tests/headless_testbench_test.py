@@ -587,6 +587,75 @@ def test8_sandbox_tool():
         pass
 
 
+def test10_parallel_sandboxes():
+    """Several agents creating sandboxes at once get distinct, free ports from
+    one machine-wide registry, skip reserved and busy ports, and get names."""
+    import socket
+    import subprocess
+    tool = os.path.join(REPO, "tools", "anki_sandbox.py")
+    ports_dir = os.path.join(SCRATCH, "ports")
+    homes = [os.path.join(SCRATCH, "par", "h%d" % i) for i in range(6)]
+
+    def env_for(home):
+        env = dict(os.environ, AGENT_CONNECT_SANDBOX_HOME=home, AGENT_CONNECT_PORTS_DIR=ports_dir)
+        return env
+
+    def create(home, *extra):
+        return subprocess.Popen([sys.executable, "-I", tool, "create"] + list(extra),
+                                env=env_for(home), stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+
+    procs = [create(h) for h in homes]          # six agents, same instant
+    outs = []
+    for proc in procs:
+        out, err = proc.communicate(timeout=60)
+        assert proc.returncode == 0, err
+        outs.append(json.loads(out))
+    ports = [o["port"] for o in outs]
+    assert len(set(ports)) == 6, ports
+    assert all(p in sbx.AUTO_PORTS and p not in sbx.RESERVED_PORTS for p in ports), ports
+    assert all(o["created"].startswith("sb-") for o in outs), outs
+    reg = json.load(open(os.path.join(ports_dir, "ports.json")))
+    assert sorted(int(p) for p in reg) == sorted(ports)
+
+    # a port something else is listening on is skipped
+    squat = socket.socket()
+    free = next(p for p in sbx.AUTO_PORTS if p not in ports and not sbx.port_busy(p))
+    squat.bind(("127.0.0.1", free))
+    squat.listen(1)
+    # a listener that never accepts still counts as busy once its backlog is
+    # full (a connect-only probe got this wrong in the live 3-agent run)
+    # (repeated connect probes flip to "free": [True, False, True, False, ...])
+    assert all(sbx.port_busy(free) for _ in range(6))
+    try:
+        proc = create(homes[0], "named")
+        out, err = proc.communicate(timeout=60)
+        assert proc.returncode == 0, err
+        got = json.loads(out)
+        assert got["created"] == "named" and got["port"] != free and got["port"] not in ports
+    finally:
+        squat.close()
+    # asking for a port another agent's sandbox holds is refused, with advice
+    proc = create(homes[1], "clash", "--port", str(ports[0]))
+    out, err = proc.communicate(timeout=60)
+    assert proc.returncode == 2 and "already used by sandbox" in err, err
+    assert not os.path.exists(os.path.join(homes[1], "clash"))   # no half-made folder
+    # destroying frees the port; a vanished folder drops out of the registry
+    proc = subprocess.run([sys.executable, "-I", tool, "destroy", outs[2]["created"]],
+                          env=env_for(homes[2]), capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    shutil.rmtree(os.path.join(homes[3], outs[3]["created"]))
+    proc = subprocess.run([sys.executable, "-I", tool, "status"], env=env_for(homes[0]),
+                          capture_output=True, text=True, timeout=60)
+    status = json.loads(proc.stdout)
+    others = {o["port"] for o in status["otherHomes"]}
+    assert ports[2] not in others and ports[3] not in others, status
+    assert {ports[1], ports[4], ports[5]} <= others, status
+    assert {r["name"] for r in status["sandboxes"]} == {outs[0]["created"], "named"}
+    on_disk = json.load(open(os.path.join(ports_dir, "ports.json")))
+    assert str(ports[2]) not in on_disk, on_disk   # destroy really removed it from the file
+
+
 def raises_sb(fn, *args):
     try:
         fn(*args)
@@ -632,6 +701,7 @@ run("6  label/menu/button matching, JS wrapper, decoding", test6_matching_and_js
 run("7  Qt helpers offscreen: grab+overlays, windows, menus", test7_qt_helpers)
 run("8  sandbox tool: refusals, launch.py/env, copy, package", test8_sandbox_tool)
 run("9  web.py keeps clients accepted in a nested loop", test9_advance_clients_reentrancy)
+run("10 parallel sandboxes: distinct free ports, names, registry", test10_parallel_sandboxes)
 
 shutil.rmtree(SCRATCH, ignore_errors=True)
 print("\n===== SUMMARY =====")

@@ -11,7 +11,7 @@ The loop: **edit the add-on source → `reload` the sandbox → look (screenshot
 
 1. **Sandbox only.** Never launch Anki normally (`open -a Anki`, the app binary). Start Anki only through `tools/anki_sandbox.py`.
 2. **Never the real profile.** Never read or write `~/Library/Application Support/Anki2/` (the tool refuses a base or sandbox home inside it, symlinks included). Copy an add-on's source folder out if you need it; `user_files/` and `meta.json` are never copied.
-3. **Never port 8766** (the user's real Anki) or 8765. Sandboxes use 8767+; `call` refuses 8765/8766.
+3. **Never port 8766** (the user's real Anki) or 8765. Sandboxes get a free port from 8770 up on their own (8767 is UBridge's); `call` refuses 8765/8766.
 4. **Offline by default.** No AnkiWeb sync, no login, no AnkiHub; never copy the AnkiHub add-on (`1322529746`) into a sandbox. `--online` exists only for a human who asks for it.
 5. **Stop what you start.** `stop` kills only the PID recorded for that sandbox, after checking its command line. Stop every sandbox before you finish.
 6. `devTools` (the gate on `guiWebEval`, `guiMenuAction`, `guiDialogAction`, `addonConfig` with `set`, `addonSetEnabled`) is switched on **only inside sandboxes** by the tool. Never turn it on in the user's real Agent Connect config.
@@ -21,18 +21,25 @@ The loop: **edit the add-on source → `reload` the sandbox → look (screenshot
 ```
 export AGENT_CONNECT_SANDBOX_HOME=<a scratch folder>     # default ~/.cache/agent-connect/sandboxes
 T=tools/anki_sandbox.py
-python3 $T create dev --addon ~/src/my_addon --sample      # copies Agent Connect from this repo + your add-on
+python3 $T create --addon ~/src/my_addon --sample          # prints a fresh name (sb-xxxxxx) and a free port: N=<that name>
 python3 $T create pkg --package dist/agent_connect.ankiaddon   # clean-install test of a package
-python3 $T start dev           # offscreen + offline; waits for the deck list, reports startup blockers
-python3 $T call dev guiScreenshot '{"target":"main"}'     # any action, JSON params
-python3 $T reload dev          # stop → re-copy sources → start → returns addonErrors
-python3 $T stop dev            # polite quit, then SIGTERM/SIGKILL of our own PID only
+python3 $T start $N           # offscreen + offline; waits for the deck list, reports startup blockers
+python3 $T call $N guiScreenshot '{"target":"main"}'     # any action, JSON params
+python3 $T reload $N          # stop → re-copy sources → start → returns addonErrors
+python3 $T stop $N            # polite quit, then SIGTERM/SIGKILL of our own PID only
 python3 $T status              # all sandboxes, ports, running PIDs
-python3 $T destroy dev         # stop + delete the sandbox folder
+python3 $T destroy $N         # stop + delete the sandbox folder
 python3 $T package --src connect_plus --out /tmp/x.ankiaddon
 ```
 
 `--sample` seeds 20 notes (12 Basic, 8 Cloze) in deck "Sandbox Sample" on first start.
+
+## Several at once (parallel agents, several add-ons)
+
+- **Let the tool pick the name and port.** Leave out the name and `--port` on `create`, then use the name it prints. Ports come from one machine-wide registry under a lock, so agents working at the same moment never get the same one, and ports other software holds are skipped. If an auto port gets taken before `start`, the sandbox moves to a new one and says so.
+- **One sandbox per agent and per add-on.** Each is a separate Anki, so they start in parallel (~3 s each once created) and never queue behind each other. Inside one sandbox, writes run one at a time on Anki's main thread, which is how Anki works; separate sandboxes are how you get real parallel work.
+- **Keep your own home.** Set `AGENT_CONNECT_SANDBOX_HOME` to your own scratch folder. `status` also lists other agents' sandboxes under `otherHomes`: never stop or destroy those.
+- Each running sandbox uses a few hundred MB of memory: destroy the ones you are done with.
 
 ## Looking and poking
 

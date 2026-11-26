@@ -9,22 +9,32 @@ base folder may not sit inside ~/Library/Application Support/Anki2, ports
 8765/8766 are refused, and the instance is OFFLINE by default (proxies point
 at a dead port). Stdlib only; it launches Anki's bundled Python.
 
-  anki_sandbox.py create NAME [--addon DIR]... [--package FILE.ankiaddon]... [--port N] [--sample]
+  anki_sandbox.py create [NAME] [--addon DIR]... [--package FILE.ankiaddon]... [--port N] [--sample]
   anki_sandbox.py start NAME [--visible] [--online]
   anki_sandbox.py stop NAME
   anki_sandbox.py reload NAME [--visible] [--online]   # stop, re-copy add-ons, start, show addonErrors
-  anki_sandbox.py status [NAME]
+  anki_sandbox.py status [NAME]                      # also lists other agents' sandboxes
   anki_sandbox.py destroy NAME
   anki_sandbox.py call NAME ACTION ['{"json": "params"}']
   anki_sandbox.py package [--src DIR] [--out FILE]      # build an .ankiaddon from a folder
 
 Sandboxes live in $AGENT_CONNECT_SANDBOX_HOME or ~/.cache/agent-connect/sandboxes.
+
+Many sandboxes can run at once, for one agent or several. Leave out NAME and
+--port and each create gets a fresh name and a free port: ports are handed out
+under a lock from one machine-wide registry ($AGENT_CONNECT_PORTS_DIR or
+~/.cache/agent-connect/ports.json), so agents working in different sandbox
+homes never collide, and ports other software already holds (UBridge's 8767,
+or anything listening) are skipped. If an auto port is taken by the time a
+sandbox starts, it moves to a new one by itself.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -33,6 +43,11 @@ import sys
 import time
 import urllib.request
 import zipfile
+
+try:
+    import fcntl
+except ImportError:  # Windows: no cross-process lock, ports still checked
+    fcntl = None
 
 ANKI_APP = os.environ.get('AGENT_CONNECT_ANKI_APP', '/Applications/Anki.app')
 ANKI_PYTHON = os.path.join(ANKI_APP, 'Contents/Frameworks/Python.framework/Versions/3.13/bin/python3.13')
@@ -43,6 +58,10 @@ AGENT_CONNECT_SRC = os.path.join(REPO, 'connect_plus')
 AGENT_CONNECT_PACKAGE = 'agent_connect'
 SELF_FOLDERS = ('connect_plus', 'agent_connect')
 FORBIDDEN_PORTS = (8765, 8766)          # stock AnkiConnect / your real Agent Connect
+# never handed out automatically: other software on 127.0.0.1 (pick with --port)
+RESERVED_PORTS = {8767: 'UBridge'}
+AUTO_PORTS = range(8770, 9000)
+STALE_RESERVATION_SECS = 600            # a create that died before writing its state
 FORBIDDEN_FOLDERS = ('1322529746',)     # AnkiHub: networked, never in a sandbox
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$')
 COPY_IGNORE = ('__pycache__', '.git', 'user_files', 'meta.json', '*.pyc', '.DS_Store')
@@ -91,6 +110,103 @@ def check_port(port):
     if port in FORBIDDEN_PORTS:
         raise SandboxError('refusing port {}: reserved for your real Anki'.format(port))
     return port
+
+
+def registry_dir():
+    return os.path.abspath(os.path.expanduser(
+        os.environ.get('AGENT_CONNECT_PORTS_DIR') or '~/.cache/agent-connect'))
+
+
+@contextlib.contextmanager
+def port_lock():
+    """One machine-wide lock around the port registry, so two agents creating
+    sandboxes at the same moment can never be handed the same port."""
+    folder = registry_dir()
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, 'ports.lock'), 'a') as fh:
+        if fcntl:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _registry_path():
+    return os.path.join(registry_dir(), 'ports.json')
+
+
+def load_registry():
+    """{port (str): {dir, name, home, reservedMs}}, minus entries whose sandbox
+    folder is gone (destroyed or deleted by hand) or that never finished
+    creating."""
+    try:
+        with open(_registry_path(), encoding='utf-8') as fh:
+            reg = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    now = time.time() * 1000
+    live = {}
+    for port, entry in reg.items():
+        folder = entry.get('dir', '')
+        if not os.path.isdir(folder):
+            continue
+        if (not os.path.isfile(os.path.join(folder, 'sandbox.json'))
+                and now - entry.get('reservedMs', 0) > STALE_RESERVATION_SECS * 1000):
+            continue
+        live[port] = entry
+    return live
+
+
+def save_registry(reg):
+    path = _registry_path()
+    tmp = path + '.%d.tmp' % os.getpid()
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(reg, fh, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def reserve_port(sb, wanted=None):
+    """Give sandbox sb a port nobody else holds and record it. wanted=None picks
+    the first free port in AUTO_PORTS that no sandbox (in any home) owns, that
+    is not reserved for other software, and that nothing is listening on."""
+    with port_lock():
+        reg = {p: e for p, e in load_registry().items() if e['dir'] != sb.dir}
+        owners = {int(p): e for p, e in reg.items()}
+        for other in list_sandboxes(sb.home):   # sandboxes made before the registry
+            if other['name'] != sb.name:
+                owners.setdefault(other['port'], {'name': other['name'], 'home': sb.home})
+        if wanted is not None:
+            port = check_port(wanted)
+            if port in owners:
+                raise SandboxError('port {} is already used by sandbox {} (in {}); leave out '
+                                   '--port to get a free one'.format(
+                                       port, owners[port]['name'], owners[port].get('home')))
+        else:
+            port = next((p for p in AUTO_PORTS if p not in owners and p not in RESERVED_PORTS
+                         and p not in FORBIDDEN_PORTS and not port_busy(p)), None)
+            if port is None:
+                raise SandboxError('no free port in {}-{}: destroy sandboxes you no longer '
+                                   'need'.format(AUTO_PORTS[0], AUTO_PORTS[-1]))
+        reg[str(port)] = {'dir': sb.dir, 'name': sb.name, 'home': sb.home,
+                          'reservedMs': int(time.time() * 1000)}
+        save_registry(reg)
+        return port
+
+
+def release_port(sb):
+    with port_lock():
+        # always write: load_registry() already dropped entries whose folder
+        # is gone, and that pruning only sticks once it is saved
+        save_registry({p: e for p, e in load_registry().items() if e['dir'] != sb.dir})
+
+
+def new_name(home):
+    while True:
+        name = 'sb-' + secrets.token_hex(3)
+        if not os.path.exists(os.path.join(home, name)):
+            return name
 
 
 class Sandbox:
@@ -315,9 +431,22 @@ def api(port, action, params=None, timeout=15):
 
 
 def port_busy(port):
+    """True when something holds the port. Two probes: a connection (catches
+    servers on any address) and a bind the way Agent Connect's own server binds
+    (SO_REUSEADDR, so a port left in TIME_WAIT by a stopped sandbox still counts
+    as free). The bind catches a listener that never accepts: once its backlog
+    fills, connections time out and a connect-only probe calls it free."""
     with socket.socket() as s:
         s.settimeout(0.5)
-        return s.connect_ex(('127.0.0.1', port)) == 0
+        if s.connect_ex(('127.0.0.1', port)) == 0:
+            return True
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(('127.0.0.1', port))
+        except OSError:
+            return True
+    return False
 
 
 def log_tail(path, lines=25):
@@ -372,14 +501,18 @@ def seed_sample(port):
 # --- commands ---------------------------------------------------------------
 
 def cmd_create(args):
-    sb = Sandbox(args.name)
+    sb = Sandbox(args.name or new_name(sandbox_home()))
     if sb.exists():
-        raise SandboxError('sandbox {} already exists (destroy it first)'.format(sb.name))
-    port = check_port(args.port)
-    for other in list_sandboxes(sb.home):
-        if other.get('port') == port:
-            raise SandboxError('port {} is already used by sandbox {}'.format(port, other['name']))
+        raise SandboxError('sandbox {} already exists (destroy it, or leave out the name to '
+                           'get a fresh one)'.format(sb.name))
+    fresh_dir = not os.path.exists(sb.dir)
     os.makedirs(sb.addons, exist_ok=True)
+    try:
+        port = reserve_port(sb, args.port)
+    except SandboxError:
+        if fresh_dir:
+            shutil.rmtree(sb.dir, ignore_errors=True)
+        raise
     addons, ac = [], None
     for path in args.package or []:
         folder, manifest = install_package(path, sb.addons)
@@ -397,7 +530,7 @@ def cmd_create(args):
     configure_agent_connect(sb.addons, ac['folder'], port)
     state = {'name': sb.name, 'port': port, 'base': sb.base, 'agentConnect': ac,
              'addons': addons, 'sample': bool(args.sample), 'seeded': False,
-             'createdMs': int(time.time() * 1000)}
+             'autoPort': args.port is None, 'createdMs': int(time.time() * 1000)}
     sb.save(state)
     with open(sb.launch_path, 'w', encoding='utf-8') as fh:
         fh.write(launch_script(sb.name, sb.base))
@@ -412,11 +545,20 @@ def cmd_start(args, sb=None):
     port = check_port(state['port'])
     if sb.running_pid():
         raise SandboxError('sandbox {} is already running (pid {})'.format(sb.name, sb.running_pid()))
+    warnings = []
     if port_busy(port):
-        raise SandboxError('port {} is in use by something else; not starting'.format(port))
+        if not state.get('autoPort'):
+            raise SandboxError('port {} is in use by something else; not starting (recreate '
+                               'without --port to get a free one)'.format(port))
+        old, port = port, reserve_port(sb)
+        state['port'] = port
+        sb.save(state)
+        configure_agent_connect(sb.addons, state['agentConnect']['folder'], port)
+        warnings.append('port {} was taken by something else; moved to {}'.format(old, port))
+    else:
+        reserve_port(sb, port)   # re-registers it (e.g. after a registry reset)
     with open(sb.launch_path, 'w', encoding='utf-8') as fh:
         fh.write(launch_script(sb.name, sb.base))
-    warnings = []
     if args.online:
         warnings.append('ONLINE: this sandbox can reach the network (AnkiWeb, add-on updates)')
         print('WARNING: ' + warnings[0], file=sys.stderr)
@@ -530,7 +672,7 @@ def cmd_reload(args):
             copy_addon(entry['source'], sb.addons, allow_self=is_ac)
     configure_agent_connect(sb.addons, state['agentConnect']['folder'], state['port'])
     started = cmd_start(args, sb)
-    errors = api(state['port'], 'addonErrors', {'limit': 5})['result']
+    errors = api(started['port'], 'addonErrors', {'limit': 5})['result']
     return {'reloaded': sb.name, 'stop': stopped.get('how'), 'start': started,
             'addonErrors': errors}
 
@@ -556,7 +698,21 @@ def cmd_status(args):
         rows = [r for r in rows if r['name'] == args.name]
         if not rows:
             raise SandboxError('no sandbox named {}'.format(args.name))
-    return {'home': sandbox_home(), 'sandboxes': rows}
+    mine = {os.path.join(sandbox_home(), r['name']) for r in rows}
+    elsewhere = []
+    for port, entry in sorted(load_registry().items()):
+        if entry['dir'] in mine or args.name:
+            continue
+        try:
+            running = bool(Sandbox(entry['name'], entry['home']).running_pid())
+        except SandboxError:
+            running = False
+        elsewhere.append({'name': entry['name'], 'port': int(port), 'home': entry['home'],
+                          'running': running})
+    out = {'home': sandbox_home(), 'sandboxes': rows}
+    if elsewhere:
+        out['otherHomes'] = elsewhere   # other agents' sandboxes: leave them alone
+    return out
 
 
 def cmd_destroy(args):
@@ -566,6 +722,7 @@ def cmd_destroy(args):
     if not inside(sb.dir, sb.home) or os.path.realpath(sb.dir) == os.path.realpath(sb.home):
         raise SandboxError('refusing to delete {}'.format(sb.dir))
     shutil.rmtree(sb.dir)
+    release_port(sb)
     return {'destroyed': sb.name, 'wasRunning': stopped['wasRunning']}
 
 
@@ -594,10 +751,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('create')
-    p.add_argument('name')
+    p.add_argument('name', nargs='?', help='default: a fresh sb-xxxxxx name')
     p.add_argument('--addon', action='append', help='add-on folder to copy in (repeatable)')
     p.add_argument('--package', action='append', help='.ankiaddon to install (repeatable)')
-    p.add_argument('--port', type=int, default=8767)
+    p.add_argument('--port', type=int, default=None, help='default: a free port (8770+)')
     p.add_argument('--sample', action='store_true', help='seed 20 Basic+Cloze notes on first start')
     for cmd in ('start', 'reload'):
         p = sub.add_parser(cmd)
